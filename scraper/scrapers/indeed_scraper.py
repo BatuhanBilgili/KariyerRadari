@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 
 from scrapers.common import HOURS_OLD, clean_value
+from scrapers.locations import locations_to_search, results_for
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,6 @@ logger = logging.getLogger(__name__)
 def scrape_indeed(
     keywords: list[str],
     locations: list[str] | None = None,
-    results_wanted: int = 25,
     country: str = "Turkey",
 ) -> list[dict]:
     """
@@ -25,8 +25,7 @@ def scrape_indeed(
     all_jobs = []
     errors = []
 
-    # Varsayılan olarak boş liste gelirse "Tüm lokasyonlar" (None) yap
-    loc_list = locations if locations and len(locations) > 0 else [None]
+    loc_list = locations_to_search(locations)
 
     for keyword in keywords:
         for loc in loc_list:
@@ -37,7 +36,7 @@ def scrape_indeed(
                     site_name=["indeed"],
                     search_term=keyword,
                     location=loc,
-                    results_wanted=results_wanted,
+                    results_wanted=results_for(loc),
                     hours_old=HOURS_OLD,
                     country_indeed=country,
                 )

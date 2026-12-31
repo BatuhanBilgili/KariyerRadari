@@ -129,7 +129,8 @@ def _title(job: dict) -> str:
 def _format_short(job: dict) -> str:
     title = f'<a href="{escape(job["url"])}">{_title(job)}</a>' if job.get("url") else _title(job)
     company = f", {escape(job['company'][:100])}" if job.get("company") else ""
-    return f"• {title}{company}"
+    reason = get_rating(job).get("reason")
+    return f"• {title}{company}" + (f"\n  {escape(reason[:200])}" if reason else "")
 
 
 def _format_job(platform_name: str, job: dict) -> str:

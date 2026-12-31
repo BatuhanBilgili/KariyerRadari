@@ -4,6 +4,7 @@ Arka plan işçisi (scraper) için veritabanı işlemleri.
 """
 
 import os
+from datetime import datetime, timedelta, timezone
 from supabase import create_client, Client
 
 
@@ -51,6 +52,24 @@ def get_known_jobs(client: Client) -> list[dict]:
         .execute()
     )
     return response.data or []
+
+
+def get_jobs_without_description(client: Client, days: int) -> list[dict]:
+    """Son günlerde bulunan, metni alınamamış ilanları getirir."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    response = (
+        client.table("job_listings")
+        .select("id, platform, external_id, url")
+        .is_("description", "null")
+        .gte("scraped_at", since)
+        .limit(200)
+        .execute()
+    )
+    return response.data or []
+
+
+def save_description(client: Client, job_id: str, description: str) -> None:
+    client.table("job_listings").update({"description": description}).eq("id", job_id).execute()
 
 
 def get_sent_job_ids(client: Client, user_id: str, job_ids: list[str]) -> dict[str, set[str]]:
@@ -117,7 +136,6 @@ def get_jobs_by_platform_and_keywords(
 def cleanup_old_data(client: Client, days_old: int = 30) -> None:
     """Belirtilen günden beri görülmeyen iş ilanlarını ve gönderim kayıtlarını siler."""
     try:
-        from datetime import datetime, timedelta, timezone
         import logging
         logger = logging.getLogger(__name__)
 

@@ -11,20 +11,12 @@ from datetime import datetime, timezone
 import requests
 from bs4 import BeautifulSoup
 
-from scrapers.common import matches_keywords
+from scrapers.common import BROWSER_HEADERS, matches_keywords
 
 logger = logging.getLogger(__name__)
 
 ROOT_URL = "https://kariyer.ariteknokent.com.tr"
 SCRAPE_URL = "https://kariyer.ariteknokent.com.tr/search"
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-}
 
 
 def scrape_itu(keywords: list[str] | None = None) -> list[dict]:
@@ -41,7 +33,7 @@ def scrape_itu(keywords: list[str] | None = None) -> list[dict]:
         logger.info("İTÜ Arı Teknokent ilanları çekiliyor...")
         time.sleep(1)  # Rate limiting — sunucuyu yormamak için
 
-        response = requests.get(SCRAPE_URL, params={"date": "0"}, headers=HEADERS, timeout=30)
+        response = requests.get(SCRAPE_URL, params={"date": "0"}, headers=BROWSER_HEADERS, timeout=30)
         response.raise_for_status()
         response.encoding = "utf-8"
 

@@ -40,7 +40,7 @@ class ProcessUserTest(unittest.TestCase):
         with (
             patch.dict("os.environ", {"GEMINI_API_KEY": "", "WEBSITE_URL": website}),
             patch.object(main, "scrape_linkedin", **scrape),
-            patch.object(main, "fetch_linkedin_descriptions"),
+            patch.object(main, "fetch_descriptions"),
             patch.object(main, "scrape_indeed", return_value=list(indeed)),
             patch.object(main, "get_known_jobs", return_value=list(known)),
             patch.object(main, "upsert_job_listing") as upsert,
@@ -161,7 +161,7 @@ class FormattingTest(unittest.TestCase):
 
     def test_jobs_are_ordered_by_fit(self):
         def rated(job_id, fit, **extra):
-            rating = {"fit": fit, "reason": "Neden", "gap": "", "title_only": False, **extra}
+            rating = {"fit": fit, "reason": f"Sebep {job_id}", "gap": "", "title_only": False, **extra}
             return make_job(job_id, title=f"İş {job_id}", rating=rating)
 
         jobs = {"LinkedIn": [rated("1", "low"), rated("2", "high", title_only=True)],
@@ -170,10 +170,12 @@ class FormattingTest(unittest.TestCase):
         self.assertEqual(ids, ["2", "3", "1"])
         self.assertIn("3 yeni ilan, 1 tanesi sana uygun", message)
         self.assertEqual(message.count("Neden:"), 2)
+        self.assertIn("Sebep 1", message)
         self.assertEqual(message.count("yalnızca başlığa bakıldı"), 1)
         self.assertIn("Not &lt;1&gt;", message)
         email = format_email_html(jobs, ["Boğaziçi"], ["LinkedIn"], ["Not <1>"])
         self.assertLess(email.index("İş 2"), email.index("İş 3"))
+        self.assertIn("Sebep 1", email)
         self.assertIn("Not &lt;1&gt;", email)
 
     def test_messages_fit_the_limit_and_keep_every_job(self):

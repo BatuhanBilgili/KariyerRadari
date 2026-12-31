@@ -7,6 +7,7 @@ import pandas as pd
 
 from scrapers import bogazici_scraper, linkedin_scraper
 from scrapers.common import clean_value, matches_keywords, normalize
+from scrapers.locations import PROVINCES, locations_to_search, matches_location, results_for
 
 MONTH_NAMES = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"]
 
@@ -31,6 +32,38 @@ class CommonTest(unittest.TestCase):
         for empty in (None, float("nan"), pd.NaT, "None", " "):
             self.assertIsNone(clean_value(empty))
         self.assertEqual(clean_value(" Firma "), "Firma")
+
+
+class LocationTest(unittest.TestCase):
+    def test_turkey_covers_its_provinces(self):
+        self.assertEqual(
+            locations_to_search(["İstanbul", "Türkiye", "İzmir", "Germany"]), ["Türkiye", "Germany"]
+        )
+        self.assertEqual(locations_to_search(["Turkey", "turkiye"]), ["Türkiye"])
+
+    def test_chosen_provinces_are_searched_separately(self):
+        self.assertEqual(locations_to_search(["Aydın", "İzmir", "aydin"]), ["Aydin, Türkiye", "Izmir, Türkiye"])
+        self.assertEqual(locations_to_search([]), [None])
+        self.assertGreater(results_for("Türkiye"), results_for("Aydin, Türkiye"))
+
+    def test_plate_codes(self):
+        self.assertEqual(len(PROVINCES), 81)
+        for name, plate in (("aydin", 9), ("mersin", 33), ("istanbul", 34), ("izmir", 35),
+                            ("tekirdag", 59), ("batman", 72), ("duzce", 81)):
+            self.assertEqual(PROVINCES[plate - 1], name)
+
+    def test_matching(self):
+        mine = ["Aydın", "İzmir"]
+        for place in ("Nazilli, T09, Türkiye", "Didim, Aydın, Türkiye", "Izmir, Turkey", "Konak, T35, Türkiye"):
+            self.assertTrue(matches_location(place, mine), place)
+        for place in ("Milas, Muğla, Türkiye", "İstanbul, T34, Türkiye", "Türkiye", None):
+            self.assertFalse(matches_location(place, mine), place)
+        for place in ("Greater Istanbul", "Bodrum, T48, Türkiye", "Ankara, Turkey"):
+            self.assertTrue(matches_location(place, ["Türkiye"]), place)
+        self.assertFalse(matches_location("Berlin, Germany", ["Türkiye"]))
+        self.assertFalse(matches_location("Vancouver, Canada", ["Van"]))
+        self.assertTrue(matches_location("İçel, T33, Türkiye", ["Mersin"]))
+        self.assertTrue(matches_location("Bornova, T35, Türkiye", ["İzmir, Türkiye"]))
 
 
 class BogaziciTest(unittest.TestCase):

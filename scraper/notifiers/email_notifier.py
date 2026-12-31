@@ -106,7 +106,9 @@ def _format_short(job: dict) -> str:
     if job.get("url"):
         title = _link(job["url"], title, f"color:{INK};")
     company = f", {escape(job['company'])}" if job.get("company") else ""
-    return f'<p style="margin:6px 0;font-size:14px;color:{MUTED};">{title}{company}</p>'
+    reason = get_rating(job).get("reason")
+    detail = f"<br>{escape(reason)}" if reason else ""
+    return f'<p style="margin:8px 0;font-size:14px;color:{MUTED};">{title}{company}{detail}</p>'
 
 
 def _format_job(platform_name: str, job: dict) -> str:

@@ -12,20 +12,12 @@ from zoneinfo import ZoneInfo
 import requests
 from bs4 import BeautifulSoup
 
-from scrapers.common import matches_keywords
+from scrapers.common import BROWSER_HEADERS, matches_keywords
 
 logger = logging.getLogger(__name__)
 
 SCRAPE_URL = "https://kariyermerkezi.bogazici.edu.tr/ilanlar"
 MAX_PAGES = 5
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-}
 MONTHS = {
     "oca": 1, "şub": 2, "mar": 3, "nis": 4, "may": 5, "haz": 6,
     "tem": 7, "ağu": 8, "eyl": 9, "eki": 10, "kas": 11, "ara": 12,
@@ -45,7 +37,7 @@ def scrape_bogazici(keywords: list[str] | None = None) -> list[dict]:
     for page in range(1, MAX_PAGES + 1):
         try:
             response = requests.get(
-                SCRAPE_URL, params={"sayfa": page}, headers=HEADERS, timeout=30
+                SCRAPE_URL, params={"sayfa": page}, headers=BROWSER_HEADERS, timeout=30
             )
             response.raise_for_status()
         except requests.RequestException as e:

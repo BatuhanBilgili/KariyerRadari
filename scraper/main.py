@@ -43,12 +43,14 @@ from db.supabase_client import (
     record_sent_notification,
     cleanup_old_data,
 )
-from scrapers.linkedin_scraper import scrape_linkedin, fetch_linkedin_descriptions
+from scrapers.linkedin_scraper import scrape_linkedin
 from scrapers.indeed_scraper import scrape_indeed
 from scrapers.itu_scraper import scrape_itu
 from scrapers.bogazici_scraper import scrape_bogazici
-from scrapers.common import matches_keywords, normalize
+from scrapers.common import matches_keywords
+from scrapers.locations import matches_location
 from dedup import KnownJobs
+from descriptions import fetch_descriptions, retry_missing_descriptions
 from ai.report import rate_jobs
 from notifiers.telegram_notifier import send_telegram_message, format_job_messages
 from notifiers.email_notifier import send_email_notification, format_email_html
@@ -104,6 +106,7 @@ def main():
     # Elle başlatılan çalışmalar bildirim saatini beklemez
     force = os.environ.get("FORCE_RUN", "").lower() == "true"
     all_ok = True
+    scanned = False
 
     # Her kullanıcı için işlem
     for user in users:
@@ -111,6 +114,7 @@ def main():
             if not force and not is_due(user, datetime.now(timezone.utc)):
                 logger.info(f"⏭️ Bildirim saati gelmedi, atlanıyor: {user['id']}")
                 continue
+            scanned = True
             all_ok = process_user(client, user) and all_ok
         except Exception as e:
             all_ok = False
@@ -118,6 +122,13 @@ def main():
                 f"❌ Kullanıcı işleme hatası (ID: {user.get('id', '?')}): {e}"
             )
             continue
+
+    # Az önce tarama yapıldıysa LinkedIn büyük ihtimalle engelliyordur, sonraki saat denenir
+    if not scanned:
+        try:
+            retry_missing_descriptions(client)
+        except Exception as e:
+            logger.error(f"❌ Eksik ilan metinleri tamamlanamadı: {e}")
 
     # Temizlik Aşaması: 30 günden eski ilanları hafızadan ve veritabanından sil
     logger.info("🧹 Temizlik aşaması başlatılıyor (30 günden eski ilanlar)...")
@@ -254,28 +265,13 @@ def process_user(client, user: dict) -> bool:
 
             # Konum filtresi (LinkedIn ve Indeed için "diğer alanlardan ilanlar"ı temizlemek için)
             if platform in ("linkedin", "indeed") and user_locations:
-                filtered_jobs = []
-                for j in jobs:
-                    job_loc = normalize(j.get("location"))
-                    match = False
-                    for u_loc in user_locations:
-                        u_loc_lower = normalize(u_loc).strip()
-                        if u_loc_lower in job_loc:
-                            match = True
-                            break
-                        if u_loc_lower == "turkiye" and "turkey" in job_loc:
-                            match = True
-                            break
-                        if u_loc_lower == "turkey" and "turkiye" in job_loc:
-                            match = True
-                            break
-                    # Eğer kullanıcı remote_global seçmişse ve işin tipi remote ise konumdan bağımsız kabul et
-                    if remote_global and j.get("work_type") == "remote":
-                        match = True
-                        
-                    if match:
-                        filtered_jobs.append(j)
-                jobs = filtered_jobs
+                jobs = [
+                    j
+                    for j in jobs
+                    # remote_global: uzaktan ilanlarda konuma bakılmaz
+                    if (remote_global and j.get("work_type") == "remote")
+                    or matches_location(j.get("location"), user_locations)
+                ]
 
             # Kesin Kelime (Keyword) Filtresi (Arama kelimeleri dışındaki alakasız ilanları engellemek için)
             if user_keywords:
@@ -347,13 +343,18 @@ def process_user(client, user: dict) -> bool:
     ratings: dict[str, dict] = {}
     notes: list[str] = []
     if all_new_jobs:
-        fetch_linkedin_descriptions(all_new_jobs)
+        fetch_descriptions(all_new_jobs)
 
         # İlanları CV'ye göre değerlendir (opsiyonel)
         gemini_api_key = user.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
         if gemini_api_key:
             try:
-                ratings = rate_jobs(all_new_jobs, user.get("old_cv_text"), gemini_api_key)
+                ratings = rate_jobs(
+                    all_new_jobs,
+                    user.get("old_cv_text"),
+                    user.get("search_keywords") or [],
+                    gemini_api_key,
+                )
             except Exception as e:
                 logger.error(f"  ❌ Yapay zeka değerlendirmesi yapılamadı: {e}")
                 notes.append(

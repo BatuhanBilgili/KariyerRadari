@@ -6,7 +6,7 @@ KariyerRadarı — Raporun Telegram ve e-postada ortak olan düzeni
 
 WORK_TYPE_LABELS = {"remote": "Uzaktan", "hybrid": "Hibrit", "onsite": "Ofis"}
 
-# "low" grubu mesajı uzatmasın diye yalnızca başlık olarak listelenir
+# "low" grubu mesajı uzatmasın diye yalnızca başlık ve nedenle listelenir
 GROUPS = (
     ("high", "Önce bunlara bak"),
     ("medium", "Göz atabilirsin"),

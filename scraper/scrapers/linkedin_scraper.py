@@ -9,6 +9,7 @@ from collections import deque
 from datetime import datetime, timezone
 
 from scrapers.common import HOURS_OLD, clean_value
+from scrapers.locations import locations_to_search, results_for
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,6 @@ def _set_filters(experience_levels: list[str] | None, work_types: list[str] | No
 def scrape_linkedin(
     keywords: list[str],
     locations: list[str] | None = None,
-    results_wanted: int = 25,
     experience_levels: list[str] | None = None,
     work_types: list[str] | None = None,
     errors: list[str] | None = None,
@@ -87,8 +87,7 @@ def scrape_linkedin(
     all_jobs = []
     failures = []
 
-    # Varsayılan olarak boş liste gelirse "Tüm lokasyonlar" (None) yap
-    loc_list = locations if locations and len(locations) > 0 else [None]
+    loc_list = locations_to_search(locations)
     searches = deque((keyword, loc, True) for keyword in keywords for loc in loc_list)
     pause = FIRST_PAUSE
     waited = 0
@@ -102,7 +101,7 @@ def scrape_linkedin(
                 site_name=["linkedin"],
                 search_term=keyword,
                 location=loc,
-                results_wanted=results_wanted,
+                results_wanted=results_for(loc),
                 hours_old=HOURS_OLD,
             )
             # JobSpy engellenince hata fırlatmaz, o ana kadarki sonuçla birlikte burada bildirir
