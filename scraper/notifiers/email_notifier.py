@@ -5,6 +5,7 @@ Kullanıcılara e-posta ile iş ilanı bildirimi gönderir.
 
 import os
 import logging
+from html import escape
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def send_email_notification(
             }
         )
 
-        logger.info(f"E-posta gönderildi → {to_email} (ID: {response.get('id', 'N/A')})")
+        logger.info(f"E-posta gönderildi (ID: {response.get('id', 'N/A')})")
         return True
 
     except Exception as e:
@@ -57,6 +58,7 @@ def send_email_notification(
 def format_email_html(
     jobs_by_platform: dict[str, list[dict]],
     no_results_platforms: list[str],
+    failed_platforms: list[str],
 ) -> str:
     """İlanları HTML e-posta formatına dönüştürür."""
 
@@ -87,8 +89,10 @@ def format_email_html(
 
     total = 0
     for platform_name, jobs in jobs_by_platform.items():
-        for job in jobs:
+        for raw_job in jobs:
             total += 1
+            # İlandan gelen metinler HTML'i bozmasın
+            job = {k: escape(v) if isinstance(v, str) else v for k, v in raw_job.items()}
             wt = job.get("work_type", "unknown")
             html_parts.append(f"""
             <div style="background:rgba(26,26,46,0.6);border:1px solid rgba(255,255,255,0.06);
@@ -122,6 +126,15 @@ def format_email_html(
                     border:1px solid rgba(239,68,68,0.15);border-radius:8px;
                     margin-bottom:8px;color:#a0a0b8;font-size:13px;">
           <b>{platform}</b> platformu için bugün yeni gösterilecek ilan bulunmamaktadır.
+        </div>
+        """)
+
+    for platform in failed_platforms:
+        html_parts.append(f"""
+        <div style="padding:12px 16px;background:rgba(245,158,11,0.08);
+                    border:1px solid rgba(245,158,11,0.3);border-radius:8px;
+                    margin-bottom:8px;color:#fcd34d;font-size:13px;">
+          ⚠️ <b>{platform}</b> bugün taranamadı, ilanlar eksik olabilir.
         </div>
         """)
 

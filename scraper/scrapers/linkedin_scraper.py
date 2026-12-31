@@ -2,68 +2,57 @@
 KariyerRadarı — LinkedIn Scraper (JobSpy ile)
 """
 
+import time
 import uuid
 import logging
 from datetime import datetime, timezone
 
+from scrapers.common import HOURS_OLD, clean_value
+
 logger = logging.getLogger(__name__)
 
 
-# Monkeypatch LinkedIn scraper class to support f_E and f_WT filters
+EXPERIENCE_CODES = {
+    "internship": "1",
+    "entry": "2",
+    "associate": "3",
+    "mid_senior": "4",
+    "director": "5",
+    "executive": "6",
+}
+WORK_TYPE_CODES = {"onsite": "1", "remote": "2", "hybrid": "3"}
+
+# JobSpy'ın desteklemediği arama filtreleri (f_E: deneyim, f_WT: çalışma tipi)
+_extra_params: dict[str, str] = {}
 _patched = False
 
+
 def _apply_monkeypatch():
+    """
+    JobSpy'ın LinkedIn arama parametrelerine f_E ve f_WT filtrelerini ekler.
+
+    JobSpy'ın iç yapısına bağlıdır; bu yüzden sürüm requirements.txt içinde sabittir.
+    Sürüm yükseltirken tests/test_scrapers.py çalıştırılmalı.
+    """
     global _patched
     if _patched:
         return
-    try:
-        import jobspy.linkedin
-        original_init = jobspy.linkedin.LinkedIn.__init__
 
-        def patched_init(self, *args, **kwargs):
-            original_init(self, *args, **kwargs)
-            original_get = self.session.get
+    from jobspy.linkedin import LinkedIn
 
-            def patched_get(url, *args, **kwargs):
-                if "seeMoreJobPostings/search" in url and "params" in kwargs:
-                    # Inject experience levels (f_E)
-                    exp_levels = getattr(jobspy.linkedin.LinkedIn, "_current_experience_levels", [])
-                    if exp_levels:
-                        mapping = {
-                            "internship": "1",
-                            "entry": "2",
-                            "associate": "3",
-                            "mid_senior": "4",
-                            "director": "5",
-                            "executive": "6"
-                        }
-                        mapped_levels = [mapping[lvl] for lvl in exp_levels if lvl in mapping]
-                        if mapped_levels:
-                            kwargs["params"]["f_E"] = ",".join(mapped_levels)
-                            logger.info(f"Injecting LinkedIn Experience Level filter: f_E={kwargs['params']['f_E']}")
+    original = LinkedIn._search_params
+    LinkedIn._search_params = lambda self: {**original(self), **_extra_params}
+    _patched = True
 
-                    # Inject work types (f_WT)
-                    w_types = getattr(jobspy.linkedin.LinkedIn, "_current_work_types", [])
-                    if w_types:
-                        wt_mapping = {
-                            "onsite": "1",
-                            "remote": "2",
-                            "hybrid": "3"
-                        }
-                        mapped_wts = [wt_mapping[wt] for wt in w_types if wt in wt_mapping]
-                        if mapped_wts:
-                            kwargs["params"]["f_WT"] = ",".join(mapped_wts)
-                            logger.info(f"Injecting LinkedIn Work Type filter: f_WT={kwargs['params']['f_WT']}")
 
-                return original_get(url, *args, **kwargs)
-
-            self.session.get = patched_get
-
-        jobspy.linkedin.LinkedIn.__init__ = patched_init
-        _patched = True
-        logger.info("Successfully monkeypatched JobSpy LinkedIn scraper for f_E and f_WT parameters")
-    except Exception as e:
-        logger.error(f"Failed to apply JobSpy monkeypatch: {e}")
+def _set_filters(experience_levels: list[str] | None, work_types: list[str] | None):
+    _extra_params.clear()
+    levels = [EXPERIENCE_CODES[e] for e in experience_levels or [] if e in EXPERIENCE_CODES]
+    types = [WORK_TYPE_CODES[w] for w in work_types or [] if w in WORK_TYPE_CODES]
+    if levels:
+        _extra_params["f_E"] = ",".join(levels)
+    if types:
+        _extra_params["f_WT"] = ",".join(types)
 
 
 def scrape_linkedin(
@@ -79,18 +68,13 @@ def scrape_linkedin(
     Returns:
         list[dict]: job_listings tablosuna uygun formatta ilanlar
     """
-    try:
-        from jobspy import scrape_jobs
-        import jobspy.linkedin
-        _apply_monkeypatch()
-        # Set dynamic filters
-        jobspy.linkedin.LinkedIn._current_experience_levels = experience_levels
-        jobspy.linkedin.LinkedIn._current_work_types = work_types
-    except ImportError:
-        logger.error("python-jobspy kurulu değil! pip install python-jobspy")
-        return []
+    from jobspy import scrape_jobs
+
+    _apply_monkeypatch()
+    _set_filters(experience_levels, work_types)
 
     all_jobs = []
+    errors = []
     
     # Varsayılan olarak boş liste gelirse "Tüm lokasyonlar" (None) yap
     loc_list = locations if locations and len(locations) > 0 else [None]
@@ -105,10 +89,12 @@ def scrape_linkedin(
                     search_term=keyword,
                     location=loc,
                     results_wanted=results_wanted,
-                    hours_old=24,  # Son 24 saatteki ilanlar
+                    hours_old=HOURS_OLD,
                 )
+                # JobSpy engellenince hata fırlatmaz, boş sonuçla birlikte burada bildirir
+                errors.extend(jobs_df.attrs.get("errors", {}).values())
 
-                if jobs_df is None or jobs_df.empty:
+                if jobs_df.empty:
                     logger.info(f"LinkedIn'de '{keyword}' ({loc or 'Global'}) için sonuç bulunamadı.")
                     continue
 
@@ -116,12 +102,12 @@ def scrape_linkedin(
                     job = {
                         "id": str(uuid.uuid4()),
                         "platform": "linkedin",
-                        "title": str(row.get("title", "")).strip(),
-                        "company": str(row.get("company", "")).strip() or None,
-                        "location": str(row.get("location", "")).strip() or None,
+                        "title": clean_value(row.get("title")),
+                        "company": clean_value(row.get("company")),
+                        "location": clean_value(row.get("location")),
                         "work_type": _detect_work_type(row),
-                        "url": str(row.get("job_url", "")).strip() or None,
-                        "description": str(row.get("description", "")).strip() or None,
+                        "url": clean_value(row.get("job_url")),
+                        "description": clean_value(row.get("description")),
                         "external_id": str(
                             row.get("id", row.get("job_url", str(uuid.uuid4())))
                         ).strip(),
@@ -138,6 +124,7 @@ def scrape_linkedin(
 
             except Exception as e:
                 logger.error(f"LinkedIn scraping hatası ('{keyword}', Konum: {loc}): {e}")
+                errors.append(str(e))
                 continue
 
     # Benzersiz ilanları filtrele (external_id bazında)
@@ -148,8 +135,50 @@ def scrape_linkedin(
             seen.add(job["external_id"])
             unique_jobs.append(job)
 
+    if errors and not unique_jobs:
+        raise RuntimeError(f"LinkedIn taranamadı: {errors[-1]}")
+
     logger.info(f"LinkedIn toplam: {len(unique_jobs)} benzersiz ilan.")
     return unique_jobs
+
+
+def fetch_linkedin_descriptions(jobs: list[dict], limit: int = 40, delay: float = 1.5) -> None:
+    """
+    Açıklaması olmayan LinkedIn ilanlarının açıklamasını ilan sayfasından doldurur.
+
+    Arama sonuçlarında açıklama yoktur. İlan başına bir istek gerektiği için yalnızca
+    gönderilecek yeni ilanlar için çağrılır; LinkedIn engellerse durur.
+    """
+    pending = [
+        j for j in jobs if j.get("platform") == "linkedin" and not j.get("description")
+    ][:limit]
+    if not pending:
+        return
+
+    scraper = _detail_scraper()
+    for job in pending:
+        details = scraper._fetch_details(job["external_id"].removeprefix("li-"))
+        job["description"] = clean_value(details.get("description"))
+        # JobSpy okunamayan sayfayı hata yerine uyarı olarak bildirir
+        if scraper.warnings and any(code in scraper.warnings[-1] for code in ("403", "429")):
+            logger.warning("LinkedIn istekleri sınırladı, kalan açıklamalar atlanıyor.")
+            return
+        time.sleep(delay)
+
+
+def _detail_scraper():
+    """İlan sayfalarını okumak için oturumu hazır bir JobSpy LinkedIn nesnesi oluşturur."""
+    from jobspy.linkedin import LinkedIn
+    from jobspy.linkedin.constant import headers
+    from jobspy.model import ScraperInput
+    from jobspy.util import RequestsRotating, create_session
+
+    scraper = LinkedIn()
+    scraper.scraper_input = ScraperInput(site_name=["linkedin"], fetch_description=True)
+    scraper.session = create_session(
+        RequestsRotating(None, clear_cookies=True), scraper.scraper_input, headers
+    )
+    return scraper
 
 
 def _detect_work_type(row) -> str:

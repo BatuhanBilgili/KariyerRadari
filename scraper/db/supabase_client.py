@@ -27,24 +27,51 @@ def get_all_users(client: Client) -> list[dict]:
 
 
 def upsert_job_listing(client: Client, job: dict) -> dict | None:
-    """İş ilanını ekler veya günceller (platform + external_id bazında)."""
+    """
+    İş ilanını ekler veya günceller (platform + external_id bazında).
+
+    Boş alanlar gönderilmez; yoksa ilan yeniden tarandığında kayıtlı açıklama silinirdi.
+    """
+    row = {key: value for key, value in job.items() if value is not None}
     response = (
         client.table("job_listings")
-        .upsert(job, on_conflict="platform,external_id")
+        .upsert(row, on_conflict="platform,external_id")
         .execute()
     )
     return response.data[0] if response.data else None
 
 
-def get_sent_job_ids_for_user(client: Client, user_id: str) -> set[str]:
-    """Kullanıcıya daha önce gönderilmiş ilanların job_id'lerini döndürür."""
+def get_known_jobs(client: Client) -> list[dict]:
+    """Tekrar kontrolü için en son görülen ilanları getirir."""
     response = (
-        client.table("sent_notifications")
-        .select("job_id")
-        .eq("user_id", user_id)
+        client.table("job_listings")
+        .select("id, platform, external_id, title, company, location")
+        .order("scraped_at", desc=True)
+        .limit(1000)
         .execute()
     )
-    return {row["job_id"] for row in (response.data or [])}
+    return response.data or []
+
+
+def get_sent_job_ids(client: Client, user_id: str, job_ids: list[str]) -> dict[str, set[str]]:
+    """Verilen ilanlardan kullanıcıya gönderilmiş olanları kanal bazında döndürür."""
+    sent: dict[str, set[str]] = {"telegram": set(), "email": set()}
+    if job_ids:
+        response = (
+            client.table("sent_notifications")
+            .select("job_id, channel")
+            .eq("user_id", user_id)
+            .in_("job_id", job_ids)
+            .execute()
+        )
+        for row in response.data or []:
+            sent[row["channel"]].add(row["job_id"])
+    return sent
+
+
+def mark_user_notified(client: Client, user_id: str, notified_at: str) -> None:
+    """Kullanıcının günlük bildiriminin tamamlandığını kaydeder."""
+    client.table("users").update({"last_notified_at": notified_at}).eq("id", user_id).execute()
 
 
 def record_sent_notification(
@@ -88,7 +115,7 @@ def get_jobs_by_platform_and_keywords(
     return filtered
 
 def cleanup_old_data(client: Client, days_old: int = 30) -> None:
-    """Temizlik Aşaması: Belirtilen günden eski iş ilanlarını ve gönderim kayıtlarını hafızadan siler."""
+    """Belirtilen günden beri görülmeyen iş ilanlarını ve gönderim kayıtlarını siler."""
     try:
         from datetime import datetime, timedelta, timezone
         import logging
@@ -96,12 +123,8 @@ def cleanup_old_data(client: Client, days_old: int = 30) -> None:
 
         cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days_old)).isoformat()
         
-        # 1. Gönderilen bildirimler hafızasını temizle (Tekrar yakalanabilmesi için)
-        sn_res = client.table("sent_notifications").delete().lt("sent_at", cutoff_date).execute()
-        sn_count = len(sn_res.data) if sn_res.data else 0
-        logger.info(f"Temizlik: {sn_count} adet 30 günden eski bildirim kaydı silindi.")
-
-        # 2. İş ilanları tablosunu temizle
+        # Gönderim kayıtları ilanla birlikte silinir (ON DELETE CASCADE). Ayrıca silinirse
+        # hâlâ yayında olan ilanlar 30 günde bir yeniden gönderilirdi.
         jl_res = client.table("job_listings").delete().lt("scraped_at", cutoff_date).execute()
         jl_count = len(jl_res.data) if jl_res.data else 0
         logger.info(f"Temizlik: {jl_count} adet 30 günden eski iş ilanı silindi.")

@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useState, useEffect, type ChangeEvent } from "react";
+import DOMPurify from "dompurify";
+import { loadScript } from "@/lib/loadScript";
 import { generateWithGemini, buildCVPrompt } from "@/lib/gemini";
 import { type JobListing } from "@/lib/types";
 
@@ -101,7 +103,10 @@ export default function CVBuilderPage() {
     try {
       const { getSupabaseClient } = await import("@/lib/supabase");
       const supabase = getSupabaseClient();
-      if (!supabase) return;
+      if (!supabase) {
+        setError("İlan bilgisini almak için önce Kurulum sayfasından veritabanınızı bağlayıp giriş yapın.");
+        return;
+      }
 
       const { data, error } = await supabase
         .from("job_listings")
@@ -113,6 +118,8 @@ export default function CVBuilderPage() {
         setJobTitle(data.title);
         setCompany(data.company || "");
         setJobDescription(data.description || data.ai_summary || "");
+      } else {
+        setError("İlan bilgisi alınamadı. Kurulum sayfasından giriş yaptığınızdan emin olun.");
       }
     } catch (e) {
       console.error("Supabase'den ilan çekilemedi:", e);
@@ -169,31 +176,18 @@ export default function CVBuilderPage() {
     navigator.clipboard.writeText(result);
   };
 
-  const loadMarkedAndHtml2Pdf = (): Promise<{ marked: any, html2pdf: any }> => {
-    return new Promise((resolve, reject) => {
-      if (typeof window === "undefined") return reject();
-      
-      const loadScript = (src: string): Promise<void> => {
-        return new Promise((res, rej) => {
-          if (document.querySelector(`script[src="${src}"]`)) return res();
-          const script = document.createElement("script");
-          script.src = src;
-          script.onload = () => res();
-          script.onerror = rej;
-          document.head.appendChild(script);
-        });
-      };
-
-      Promise.all([
-        loadScript("https://cdnjs.cloudflare.com/ajax/libs/marked/4.3.0/marked.min.js"),
-        loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js")
-      ]).then(() => {
-        resolve({
-          marked: (window as any).marked,
-          html2pdf: (window as any).html2pdf
-        });
-      }).catch(reject);
-    });
+  const loadMarkedAndHtml2Pdf = async (): Promise<{ marked: any, html2pdf: any }> => {
+    await Promise.all([
+      loadScript(
+        "https://cdnjs.cloudflare.com/ajax/libs/marked/4.3.0/marked.min.js",
+        "sha512-zAs8dHhwlTbfcVGRX1x0EZAH/L99NjAFzX6muwOcOJc7dbGFNaW4O7b9QOyCMRYBNjO+E0Kx6yLDsiPQhhWm7g=="
+      ),
+      loadScript(
+        "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js",
+        "sha512-GsLlZN/3F2ErC5ifS5QtgpiJtWd43JWSuIgh7mbzZ8zBps+dvLusV+eNQATqgA/HdeKFVgA5v3S/cIrLF7QnIg=="
+      ),
+    ]);
+    return { marked: (window as any).marked, html2pdf: (window as any).html2pdf };
   };
 
   const downloadPDFFile = async () => {
@@ -202,7 +196,8 @@ export default function CVBuilderPage() {
       const { marked, html2pdf } = await loadMarkedAndHtml2Pdf();
       
       // Convert Markdown to HTML
-      const htmlContent = marked.parse(result);
+      // Metin, dışarıdan gelen ilan açıklamasından etkilenir; içine gizlenmiş kod temizlenir
+      const htmlContent = DOMPurify.sanitize(marked.parse(result));
       
       // Create temporary container
       const element = document.createElement("div");

@@ -29,8 +29,10 @@ CREATE TABLE IF NOT EXISTS users (
     kaggle_url TEXT,
     linkedin_url TEXT,
     old_cv_text TEXT,
-    -- API key'ler (şifreli saklanır)
+    -- API key (düz metin saklanır, RLS ile korunur)
     gemini_api_key TEXT,
+    -- En son bildirim zamanı (scraper yazar)
+    last_notified_at TIMESTAMPTZ,
     -- Zaman damgaları
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -43,7 +45,7 @@ BEGIN
     NEW.updated_at = NOW();
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SET search_path = '';
 
 CREATE TRIGGER trigger_users_updated_at
     BEFORE UPDATE ON users
@@ -79,7 +81,7 @@ CREATE TABLE IF NOT EXISTS job_listings (
 -- ============================================
 CREATE TABLE IF NOT EXISTS sent_notifications (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
     job_id UUID NOT NULL REFERENCES job_listings(id) ON DELETE CASCADE,
     channel TEXT NOT NULL CHECK (channel IN ('telegram', 'email')),
     sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -101,23 +103,24 @@ CREATE INDEX IF NOT EXISTS idx_sent_notifications_user_job ON sent_notifications
 -- 5. ROW LEVEL SECURITY (RLS)
 -- ============================================
 
--- Users tablosu için RLS (Tek kullanıcılı sistem olduğu için okuma/yazmaya izin veriyoruz)
+-- Users tablosu: herkes yalnızca kendi satırına erişir (users.id = giriş yapan hesabın id'si).
+-- Scraper service_role ile çalıştığı için bu kurallardan etkilenmez.
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Users can view all data" ON users
-    FOR SELECT USING (true);
+CREATE POLICY "Users can view own row" ON users
+    FOR SELECT TO authenticated USING (auth.uid() = id);
 
-CREATE POLICY "Users can update data" ON users
-    FOR UPDATE USING (true);
+CREATE POLICY "Users can update own row" ON users
+    FOR UPDATE TO authenticated USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
 
-CREATE POLICY "Users can insert data" ON users
-    FOR INSERT WITH CHECK (true);
+CREATE POLICY "Users can insert own row" ON users
+    FOR INSERT TO authenticated WITH CHECK (auth.uid() = id);
 
--- Job listings herkes tarafından okunabilir
+-- Job listings: yalnızca giriş yapan kullanıcı okuyabilir
 ALTER TABLE job_listings ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Job listings are viewable by everyone" ON job_listings
-    FOR SELECT USING (true);
+CREATE POLICY "Signed-in users can view job listings" ON job_listings
+    FOR SELECT TO authenticated USING (true);
 
 -- Service role ile insert/update (scraper için)
 CREATE POLICY "Service role can manage job listings" ON job_listings
@@ -131,3 +134,11 @@ CREATE POLICY "Users can view own notifications" ON sent_notifications
 
 CREATE POLICY "Service role can manage notifications" ON sent_notifications
     FOR ALL USING (auth.role() = 'service_role');
+
+-- Tablo izinleri: giriş yapmamış ziyaretçinin (anon) hiçbir tabloya erişimi yoktur.
+-- Yeni Supabase projelerinde izinler otomatik verilmediği için hepsi açıkça yazılır.
+-- Hangi satırların görülebileceğini yine RLS kuralları belirler.
+REVOKE ALL ON users, job_listings, sent_notifications FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON users TO authenticated;
+GRANT SELECT ON job_listings, sent_notifications TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON users, job_listings, sent_notifications TO service_role;

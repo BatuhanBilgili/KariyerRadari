@@ -18,7 +18,9 @@ KariyerRadarı tamamen **merkeziyetsiz ve ücretsiz** çalışır. Kendi veritab
 KariyerRadarı tek bir merkezden yayınlanır, kurulum (frontend) ile uğraşmazsınız.
 1. Yayınlanan siteye (örn: `kariyerradari.com` veya Vercel/Netlify linkinize) girin.
 2. Sizi karşılayan **Kurulum (Setup)** ekranına kendi Supabase URL'inizi ve Anon Key'inizi girin (Şifreleriniz sadece sizin tarayıcınızda kalır).
-3. Artık **Dashboard** tamamen sizin veritabanınız üzerinden çalışır! Ayarlarınızı, arama kelimelerinizi ve çalışma tiplerinizi buradan kaydedebilirsiniz.
+3. Supabase'de **SQL Editor**'de `supabase/migrations/001_initial_schema.sql` dosyasını çalıştırın. Ardından **Authentication > Users > Add user** ile kendinize bir hesap oluşturun ve **Allow new users to sign up** seçeneğini kapatın.
+4. Kurulum ekranından bu hesapla giriş yapın. E-posta, CV ve API anahtarınızı yalnızca bu hesap görebilir.
+5. Artık **Dashboard** tamamen sizin veritabanınız üzerinden çalışır! Ayarlarınızı, arama kelimelerinizi ve çalışma tiplerinizi buradan kaydedebilirsiniz.
 
 ### 2. Arka Plan Otomasyonu (Scraper) İçin GitHub Fork
 İlanları tarayan sistemin her gün otomatik çalışması için:
@@ -30,6 +32,11 @@ KariyerRadarı tek bir merkezden yayınlanır, kurulum (frontend) ile uğraşmaz
    - `TELEGRAM_BOT_TOKEN`: Bildirim gönderecek botun token'ı (BotFather).
    - `GEMINI_API_KEY`: İlanların AI özelliklerini özetlemesi için Gemini API anahtarı (Opsiyonel).
 4. Repo ana sayfasındaki **Actions** sekmesine tıklayıp "Enable workflows" diyerek otomatik görevleri aktif hale getirin.
+
+Görev her saat çalışır ve Dashboard'da seçtiğiniz bildirim saatinden sonraki ilk çalışmada bildirim gönderir. GitHub görevleri geciktirebildiği için bildirim seçtiğiniz saatten sonra gelebilir. **Run workflow** ile elle başlatırsanız saat beklenmez.
+
+### Eski Kurulumu Güncelleme
+Veritabanınızı daha önce kurduysanız `supabase/migrations/002_secure_users_and_schedule.sql` dosyasını SQL Editor'de çalıştırın; eski kaydınızı hesabınıza bağlama adımı dosyanın sonundadır. Netlify/Vercel'de `NEXT_PUBLIC_SUPABASE_URL` ve `NEXT_PUBLIC_SUPABASE_ANON_KEY` tanımlıysa silin: yayındaki sitede artık kullanılmazlar.
 
 *Dashboard Ayar Görünümü:*
 ![Dashboard Ayarları](dashboard_settings_1783941561840.png)
@@ -54,4 +61,5 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 python main.py
+python -m unittest discover tests
 ```

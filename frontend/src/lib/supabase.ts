@@ -9,14 +9,15 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 let supabase: SupabaseClient | null = null;
 
+// Env değerleri yalnızca lokal geliştirmede kullanılır. Yayındaki siteye gömülürse
+// tüm ziyaretçiler kendi veritabanları yerine site sahibininkine bağlanır.
+const isDev = process.env.NODE_ENV === "development";
+const envUrl = isDev ? process.env.NEXT_PUBLIC_SUPABASE_URL : undefined;
+const envKey = isDev ? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY : undefined;
+
 export function getSupabaseClient(): SupabaseClient | null {
   if (supabase) return supabase;
 
-  // Önce environment variable'lara bak (Netlify vs. için)
-  const envUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const envKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  // Eğer .env'de yoksa localStorage'a bak
   const url = envUrl || (typeof window !== "undefined" ? localStorage.getItem("talentRadar_supabaseUrl") : null);
   const key = envKey || (typeof window !== "undefined" ? localStorage.getItem("talentRadar_supabaseAnonKey") : null);
 
@@ -44,7 +45,7 @@ export function clearSupabaseClient(): void {
 }
 
 export function isSupabaseConfigured(): boolean {
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return true;
+  if (envUrl && envKey) return true;
   if (typeof window === "undefined") return false;
   const url = localStorage.getItem("talentRadar_supabaseUrl");
   const key = localStorage.getItem("talentRadar_supabaseAnonKey");

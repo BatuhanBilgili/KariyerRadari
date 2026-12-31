@@ -2,18 +2,22 @@
 KariyerRadarı — Boğaziçi Üniversitesi Kariyer Merkezi Scraper
 """
 
+import re
 import uuid
 import logging
-import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 import requests
 from bs4 import BeautifulSoup
 
+from scrapers.common import matches_keywords
+
 logger = logging.getLogger(__name__)
 
-ROOT_URL = "https://kariyermerkezi.bogazici.edu.tr"
-SCRAPE_URL = "https://kariyermerkezi.bogazici.edu.tr/tr/is-ve-staj-ilanlari"
+SCRAPE_URL = "https://kariyermerkezi.bogazici.edu.tr/ilanlar"
+MAX_PAGES = 5
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -22,160 +26,91 @@ HEADERS = {
     ),
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
+MONTHS = {
+    "oca": 1, "şub": 2, "mar": 3, "nis": 4, "may": 5, "haz": 6,
+    "tem": 7, "ağu": 8, "eyl": 9, "eki": 10, "kas": 11, "ara": 12,
+}
 
 
 def scrape_bogazici(keywords: list[str] | None = None) -> list[dict]:
     """
-    Boğaziçi Üniversitesi Kariyer Merkezi'nden ilanları çeker.
-    
-    Not: Resmi API olmadığından HTML scraping yapılır.
-    Site yapısı değişirse bu fonksiyon güncellenmeli.
+    Boğaziçi Üniversitesi Kariyer Merkezi'nden dün ve bugün yayınlanan ilanları çeker.
+
+    Not: Resmi API olmadığından HTML scraping yapılır. Site yapısı değişirse
+    "ilan yok" gibi görünmemesi için hata fırlatılır.
     """
-    all_jobs = []
+    oldest = datetime.now(ZoneInfo("Europe/Istanbul")).date() - timedelta(days=1)
+    jobs: dict[str, dict] = {}
 
-    try:
-        logger.info("Boğaziçi Kariyer ilanları çekiliyor...")
-        time.sleep(1)
-
-        response = requests.get(SCRAPE_URL, headers=HEADERS, timeout=30)
-        response.raise_for_status()
+    for page in range(1, MAX_PAGES + 1):
+        try:
+            response = requests.get(
+                SCRAPE_URL, params={"sayfa": page}, headers=HEADERS, timeout=30
+            )
+            response.raise_for_status()
+        except requests.RequestException as e:
+            raise RuntimeError(f"Boğaziçi Kariyer sayfasına erişilemedi: {e}") from e
         response.encoding = "utf-8"
 
-        soup = BeautifulSoup(response.text, "html.parser")
+        page_jobs = parse_listing(response.text)
+        if not page_jobs:
+            if page == 1:
+                raise RuntimeError(
+                    "Boğaziçi sayfasında ilan kartı bulunamadı, site yapısı değişmiş olabilir."
+                )
+            break
 
-        # İlan kartlarını bul
-        job_elements = (
-            soup.select(".views-row")
-            or soup.select(".job-listing")
-            or soup.select(".ilan-card")
-            or soup.select(".vacancy-item")
-            or soup.select("article")
-            or soup.select(".list-group-item")
-        )
+        recent = [
+            j for j in page_jobs
+            if j["posted_at"] is None or date.fromisoformat(j["posted_at"]) >= oldest
+        ]
+        jobs.update((j["external_id"], j) for j in recent)
 
-        if not job_elements:
-            logger.warning(
-                "Boğaziçi: Spesifik ilan kartları bulunamadı, link tabanlı arama yapılıyor..."
-            )
-            links = soup.find_all("a", href=True)
-            for link in links:
-                href = link.get("href", "")
-                text = link.get_text(strip=True)
-                # Sadece doğrudan iş ilanı olan /tr/is-ve-staj-ilanlari/... gibi sayfaları kabul et
-                if "/is-ve-staj-ilanlari/" in href.lower() and len(href) > 25:
-                    if text and len(text) > 5:
-                        text_lower = text.lower()
-                        invalid_keywords = [
-                            "türkçe", "english", "hakkımızda", "iletişim", 
-                            "kariyer seminer", "kariyer sohbet", "kariyer seçimi", 
-                            "kariyer eylem", "akademik kariyer", "kariyer danışman",
-                            "kariyer kapısı", "katılım başvuru", "sonraki", 
-                            "@bogazici.edu.tr", "iş ve staj duyuruları"
-                        ]
-                        if any(kw in text_lower for kw in invalid_keywords):
-                            continue
-                        
-                        url = href if href.startswith("http") else f"{ROOT_URL}{href}"
-                        job = {
-                            "id": str(uuid.uuid4()),
-                            "platform": "bogazici",
-                            "title": text,
-                            "company": None,
-                            "location": "Boğaziçi Üniversitesi",
-                            "work_type": _detect_work_type(text),
-                            "url": url,
-                            "description": None,
-                            "external_id": f"bogazici_{_hash_text(text)}",
-                            "posted_at": None,
-                            "scraped_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                        all_jobs.append(job)
-        else:
-            for element in job_elements:
-                try:
-                    title_el = element.select_one(
-                        "h2, h3, h4, .title, .job-title, td:first-child"
-                    ) or element
-                    title = title_el.get_text(strip=True)
+        # İlanlar yeniden eskiye sıralı: sayfada eski ilan varsa devamı da eskidir
+        if len(recent) < len(page_jobs):
+            break
 
-                    if not title or len(title) < 3:
-                        continue
+    logger.info(f"Boğaziçi Kariyer: {len(jobs)} yeni ilan bulundu.")
 
-                    title_lower = title.lower()
-                    invalid_keywords = [
-                        "türkçe", "english", "hakkımızda", "iletişim", 
-                        "kariyer seminer", "kariyer sohbet", "kariyer seçimi", 
-                        "kariyer eylem", "akademik kariyer", "kariyer danışman",
-                        "kariyer kapısı", "katılım başvuru", "sonraki", 
-                        "@bogazici.edu.tr", "iş ve staj duyuruları"
-                    ]
-                    if any(kw in title_lower for kw in invalid_keywords):
-                        continue
-
-                    link_el = (
-                        element if element.name == "a" else element.select_one("a")
-                    )
-                    url = ""
-                    if link_el and link_el.get("href"):
-                        href = link_el["href"]
-                        url = href if href.startswith("http") else f"{ROOT_URL}{href}"
-
-                    company_el = element.select_one(
-                        ".company, .firma, .company-name, td:nth-child(2)"
-                    )
-                    company = company_el.get_text(strip=True) if company_el else None
-
-                    # Tarih filtresi (Son 24 saat)
-                    date_el = element.select_one(".date-display-single")
-                    posted_at = None
-                    if date_el and date_el.has_attr("content"):
-                        posted_at = date_el["content"]
-                        try:
-                            dt = datetime.fromisoformat(posted_at)
-                            # 1 günden eskiyse atla
-                            if (datetime.now(timezone.utc) - dt).days > 1:
-                                continue
-                        except Exception:
-                            pass
-
-                    job = {
-                        "id": str(uuid.uuid4()),
-                        "platform": "bogazici",
-                        "title": title,
-                        "company": company,
-                        "location": "Boğaziçi Üniversitesi",
-                        "work_type": _detect_work_type(title),
-                        "url": url,
-                        "description": None,
-                        "external_id": f"bogazici_{_hash_text(title + (company or ''))}",
-                        "posted_at": posted_at,
-                        "scraped_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    all_jobs.append(job)
-
-                except Exception as e:
-                    logger.debug(f"Boğaziçi ilan parse hatası: {e}")
-                    continue
-
-        logger.info(f"Boğaziçi Kariyer: {len(all_jobs)} ilan bulundu.")
-
-    except requests.RequestException as e:
-        logger.error(f"Boğaziçi Kariyer sayfasına erişilemedi: {e}")
-    except Exception as e:
-        logger.error(f"Boğaziçi scraping hatası: {e}")
-
-    # Keyword filtresi
     if keywords:
-        filtered = []
-        for job in all_jobs:
-            title_lower = (job.get("title") or "").lower()
-            for kw in keywords:
-                if kw.lower() in title_lower:
-                    filtered.append(job)
-                    break
-        return filtered
+        return [j for j in jobs.values() if matches_keywords(j["title"], keywords)]
+    return list(jobs.values())
 
-    return all_jobs
+
+def parse_listing(html: str) -> list[dict]:
+    """İlan listesi sayfasındaki kartları job_listings formatına çevirir."""
+    jobs = []
+    for card in BeautifulSoup(html, "html.parser").select("a.jb-card[href]"):
+        title_el = card.select_one(".jb-title")
+        if not title_el:
+            continue
+        title = title_el.get_text(" ", strip=True)
+        company_el = card.select_one(".jb-company")
+        meta_el = card.select_one(".jb-meta")
+        posted = _parse_date(meta_el.get_text(" ", strip=True) if meta_el else "")
+        jobs.append(
+            {
+                "id": str(uuid.uuid4()),
+                "platform": "bogazici",
+                "title": title,
+                "company": (company_el.get_text(" ", strip=True) or None) if company_el else None,
+                "location": "Boğaziçi Kariyer Merkezi",
+                "work_type": _detect_work_type(title),
+                "url": urljoin(SCRAPE_URL, card["href"]),
+                "description": None,
+                "external_id": "bogazici_" + card["href"].rstrip("/").rsplit("/", 1)[-1],
+                "posted_at": posted.isoformat() if posted else None,
+                "scraped_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+    return jobs
+
+
+def _parse_date(text: str) -> date | None:
+    """Metindeki "30 Ara 2026" biçimindeki tarihi bulur."""
+    match = re.search(r"(\d{1,2})\s+([^\W\d]+)\s+(\d{4})", text)
+    month = MONTHS.get(match[2][:3].lower()) if match else None
+    return date(int(match[3]), month, int(match[1])) if month else None
 
 
 def _detect_work_type(title: str) -> str:
@@ -187,8 +122,3 @@ def _detect_work_type(title: str) -> str:
     elif "onsite" in title_lower or "ofis" in title_lower:
         return "onsite"
     return "unknown"
-
-
-def _hash_text(text: str) -> str:
-    import hashlib
-    return hashlib.md5(text.encode("utf-8")).hexdigest()[:12]

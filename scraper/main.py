@@ -1,23 +1,24 @@
 """
-TalentRadar — Ana Scraper Orchestrator
-GitHub Actions cron ile çalışır.
+KariyerRadarı — Ana Scraper Orchestrator
+GitHub Actions cron ile saat başı çalışır.
 
 Akış:
 1. Supabase'den tüm kullanıcıları çek
-2. Her kullanıcı için:
-   a. Seçili platformlarda arama kelimelerine göre ilanları tara
-   b. Work type filtresini uygula
-   c. DB'de daha önce gönderilmiş mi kontrol et
-   d. Yeni ilanlar varsa → Gemini ile özet oluştur
-   e. Telegram/E-posta ile bildirim gönder
-   f. sent_notifications tablosuna kaydet
-3. Yeni ilan yoksa → platform için "ilan bulunamadı" mesajı
+2. Bildirim saati gelmiş her kullanıcı için:
+   a. Seçili platformları tara, filtreleri uygula
+   b. Daha önce gönderilmemiş ilanları bul
+   c. Açıklama ve (varsa) Gemini özeti ekle
+   d. Telegram/E-posta ile gönder, yalnızca ulaşan ilanları "gönderildi" say
+3. Taranamayan platform veya gönderilemeyen bildirim varsa hata koduyla çık;
+   böylece GitHub Actions çalışmayı başarısız gösterir
 """
 
 import os
 import sys
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
 from dotenv import load_dotenv
 
 # .env dosyasını yükle (lokal geliştirme için)
@@ -36,16 +37,20 @@ from db.supabase_client import (
     get_supabase_client,
     get_all_users,
     upsert_job_listing,
-    get_sent_job_ids_for_user,
+    get_known_jobs,
+    get_sent_job_ids,
+    mark_user_notified,
     record_sent_notification,
     cleanup_old_data,
 )
-from scrapers.linkedin_scraper import scrape_linkedin
+from scrapers.linkedin_scraper import scrape_linkedin, fetch_linkedin_descriptions
 from scrapers.indeed_scraper import scrape_indeed
 from scrapers.itu_scraper import scrape_itu
 from scrapers.bogazici_scraper import scrape_bogazici
+from scrapers.common import matches_keywords, normalize
+from dedup import KnownJobs
 from ai.summarizer import batch_summarize_jobs
-from notifiers.telegram_notifier import send_telegram_message, format_job_notification
+from notifiers.telegram_notifier import send_telegram_message, format_job_messages
 from notifiers.email_notifier import send_email_notification, format_email_html
 
 
@@ -88,11 +93,26 @@ def main():
         return
     logger.info(f"👥 {len(users)} kullanıcı bulundu.")
 
+    if "last_notified_at" not in users[0]:
+        logger.error(
+            "❌ Veritabanı güncel değil: supabase/migrations/002_secure_users_and_schedule.sql "
+            "dosyasını Supabase SQL Editor'de çalıştırın."
+        )
+        sys.exit(1)
+
+    # Elle başlatılan çalışmalar bildirim saatini beklemez
+    force = os.environ.get("FORCE_RUN", "").lower() == "true"
+    all_ok = True
+
     # Her kullanıcı için işlem
     for user in users:
         try:
-            process_user(client, user)
+            if not force and not is_due(user, datetime.now(timezone.utc)):
+                logger.info(f"⏭️ Bildirim saati gelmedi, atlanıyor: {user['id']}")
+                continue
+            all_ok = process_user(client, user) and all_ok
         except Exception as e:
+            all_ok = False
             logger.error(
                 f"❌ Kullanıcı işleme hatası (ID: {user.get('id', '?')}): {e}"
             )
@@ -109,9 +129,42 @@ def main():
     logger.info("KariyerRadarı — Scraper tamamlandı")
     logger.info("=" * 60)
 
+    if not all_ok:
+        logger.error("❌ Bazı platformlar taranamadı veya bildirimler gönderilemedi.")
+        sys.exit(1)
 
-def process_user(client, user: dict):
-    """Tek bir kullanıcı için tam scraping ve bildirim akışı."""
+
+def is_due(user: dict, now: datetime) -> bool:
+    """
+    Kullanıcının son bildirim saatinden beri bildirim gönderilmemişse True döner.
+
+    GitHub Actions gecikebildiği için "saat tam eşleşti mi" yerine "en son geçen
+    bildirim saatinden sonra gönderildi mi" diye bakılır.
+    """
+    last = user.get("last_notified_at")
+    if not last:
+        return True
+
+    try:
+        tz = ZoneInfo(user.get("timezone") or "Europe/Istanbul")
+        hour, minute = map(int, (user.get("notification_time") or "09:00").split(":")[:2])
+        scheduled = now.astimezone(tz).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except (KeyError, ValueError) as e:
+        raise ValueError(f"Geçersiz bildirim saati veya saat dilimi: {e}") from e
+
+    if scheduled > now:
+        scheduled -= timedelta(days=1)
+    return datetime.fromisoformat(last) < scheduled
+
+
+def process_user(client, user: dict) -> bool:
+    """
+    Tek bir kullanıcı için tam scraping ve bildirim akışı.
+
+    Returns:
+        bool: Tüm platformlar tarandı ve tüm bildirimler gönderildiyse True
+    """
+    started_at = datetime.now(timezone.utc).isoformat()
     user_id = user["id"]
     user_keywords = user.get("search_keywords", [])
     user_platforms = user.get("platforms", ["linkedin"])
@@ -136,15 +189,25 @@ def process_user(client, user: dict):
 
     if not user_keywords and not fetch_all_univ:
         logger.warning(f"  ⚠️ Kullanıcının arama kelimesi yok, atlanıyor.")
-        return
+        return True
 
-    # Daha önce gönderilmiş ilanların ID'lerini al
-    sent_job_ids = get_sent_job_ids_for_user(client, user_id)
-    logger.info(f"  📦 Daha önce gönderilen ilan sayısı: {len(sent_job_ids)}")
+    channels = []
+    if notif_method in ("telegram", "both") and telegram_id:
+        channels.append("telegram")
+    if notif_method in ("email", "both") and email:
+        channels.append("email")
+    if not channels:
+        logger.warning("  ⚠️ Telegram Chat ID veya e-posta girilmemiş, bildirim gönderilmeyecek.")
+
+    sent: dict[str, set[str]] = {"telegram": set(), "email": set()}
 
     # Her platform için ilanları çek
     new_jobs_by_platform: dict[str, list[dict]] = {}
     no_results_platforms: list[str] = []
+    failed_platforms: list[str] = []
+    known_jobs = KnownJobs(get_known_jobs(client))
+    stored_keys: set[tuple[str, str]] = set()
+    queued_ids: set[str] = set()
 
     for platform in user_platforms:
         scraper_fn = PLATFORM_SCRAPERS.get(platform)
@@ -187,17 +250,17 @@ def process_user(client, user: dict):
             if platform in ("linkedin", "indeed") and user_locations:
                 filtered_jobs = []
                 for j in jobs:
-                    job_loc = str(j.get("location", "")).lower()
+                    job_loc = normalize(j.get("location"))
                     match = False
                     for u_loc in user_locations:
-                        u_loc_lower = u_loc.lower().strip()
+                        u_loc_lower = normalize(u_loc).strip()
                         if u_loc_lower in job_loc:
                             match = True
                             break
-                        if u_loc_lower == "türkiye" and "turkey" in job_loc:
+                        if u_loc_lower == "turkiye" and "turkey" in job_loc:
                             match = True
                             break
-                        if u_loc_lower == "turkey" and "türkiye" in job_loc:
+                        if u_loc_lower == "turkey" and "turkiye" in job_loc:
                             match = True
                             break
                     # Eğer kullanıcı remote_global seçmişse ve işin tipi remote ise konumdan bağımsız kabul et
@@ -217,8 +280,8 @@ def process_user(client, user: dict):
                         strict_filtered.append(j)
                         continue
                     
-                    title_desc = f"{j.get('title', '')} {j.get('description', '')}".lower()
-                    if any(kw.lower() in title_desc for kw in user_keywords):
+                    title_desc = f"{j.get('title') or ''} {j.get('description') or ''}"
+                    if matches_keywords(title_desc, user_keywords):
                         strict_filtered.append(j)
                 jobs = strict_filtered
 
@@ -234,12 +297,27 @@ def process_user(client, user: dict):
                     if job["external_id"] in existing_map:
                         job["id"] = existing_map[job["external_id"]]
 
-            # İlanları DB'ye kaydet
+            # İlanları DB'ye kaydet; tekrar eden ilan yeni satır açmaz, kayıtlı olanın
+            # id'sini alır. Böylece daha önce gönderildiyse yeniden gönderilmez.
             for job in jobs:
+                duplicate = known_jobs.find_duplicate(job)
+                if duplicate:
+                    job["id"] = duplicate["id"]
+                    continue
                 upsert_job_listing(client, job)
+                known_jobs.add(job)
+                stored_keys.add((platform, job["external_id"]))
 
-            # Daha önce gönderilmemiş ilanları filtrele
-            new_jobs = [j for j in jobs if j.get("id") not in sent_job_ids]
+            # En az bir kanala henüz gönderilmemiş ilanları filtrele
+            platform_sent = get_sent_job_ids(client, user_id, [j["id"] for j in jobs])
+            for channel, ids in platform_sent.items():
+                sent[channel] |= ids
+            new_jobs = []
+            for job in jobs:
+                unsent = any(job["id"] not in sent[c] for c in channels)
+                if unsent and job["id"] not in queued_ids:
+                    queued_ids.add(job["id"])
+                    new_jobs.append(job)
 
             if new_jobs:
                 logger.info(
@@ -254,29 +332,27 @@ def process_user(client, user: dict):
 
         except Exception as e:
             logger.error(f"  ❌ {platform_display} scraping hatası: {e}")
-            no_results_platforms.append(platform_display)
+            failed_platforms.append(platform_display)
 
-    # Hiç yeni ilan yoksa bile bildirim gönder
     all_new_jobs = [
         job for jobs in new_jobs_by_platform.values() for job in jobs
     ]
 
     if all_new_jobs:
+        fetch_linkedin_descriptions(all_new_jobs)
+
         # AI özetleri oluştur (Opsiyonel)
         gemini_api_key = user.get("gemini_api_key")
         if gemini_api_key or os.environ.get("GEMINI_API_KEY"):
             logger.info(f"  🤖 {len(all_new_jobs)} ilan için AI özeti oluşturuluyor...")
-            all_new_jobs = batch_summarize_jobs(all_new_jobs, api_key=gemini_api_key)
+            batch_summarize_jobs(all_new_jobs, api_key=gemini_api_key)
         else:
             logger.info(f"  🤖 Gemini API Key bulunamadı, AI özeti adımı atlanıyor.")
 
-        # Özetleri platform dict'ine geri yaz
-        idx = 0
-        for platform_name in new_jobs_by_platform:
-            for i in range(len(new_jobs_by_platform[platform_name])):
-                if idx < len(all_new_jobs):
-                    new_jobs_by_platform[platform_name][i] = all_new_jobs[idx]
-                    idx += 1
+        # Sonradan eklenen açıklama ve özetleri kaydet (CV Builder buradan okur)
+        for job in all_new_jobs:
+            if (job["platform"], job["external_id"]) in stored_keys:
+                upsert_job_listing(client, job)
 
     # Website/Dashboard URL'sini al ve ilanlara ekle
     website_url = os.environ.get("WEBSITE_URL", "https://kariyerradari.netlify.app/")
@@ -284,61 +360,73 @@ def process_user(client, user: dict):
         for job in new_jobs_by_platform[platform_name]:
             job['cv_builder_url'] = f"{website_url.rstrip('/')}/cv-builder/?jobId={job['id']}"
 
-    # Bildirim gönder
-    _send_notifications(
-        user=user,
-        jobs_by_platform=new_jobs_by_platform,
-        no_results_platforms=no_results_platforms,
-        notif_method=notif_method,
-        telegram_id=telegram_id,
-        email=email,
-    )
+    # Bildirim gönder; yalnızca ulaşan ilanları "gönderildi" olarak kaydet
+    delivered_any = False
+    delivered_all = True
+    for channel in channels:
+        channel_jobs = {
+            name: unsent
+            for name, jobs in new_jobs_by_platform.items()
+            if (unsent := [j for j in jobs if j["id"] not in sent[channel]])
+        }
+        send = _send_telegram if channel == "telegram" else _send_email
+        target = telegram_id if channel == "telegram" else email
+        for success, job_ids in send(
+            target, channel_jobs, no_results_platforms, failed_platforms
+        ):
+            delivered_any = delivered_any or success
+            delivered_all = delivered_all and success
+            if success:
+                for job_id in job_ids:
+                    record_sent_notification(client, user_id, job_id, channel)
 
-    # Gönderilen ilanları kaydet
-    for platform_name, jobs in new_jobs_by_platform.items():
-        for job in jobs:
-            if notif_method in ("telegram", "both") and telegram_id:
-                record_sent_notification(client, user_id, job["id"], "telegram")
-            if notif_method in ("email", "both") and email:
-                record_sent_notification(client, user_id, job["id"], "email")
+    # Hiçbir bildirim ulaşmadıysa işaretleme; bir sonraki çalışmada yeniden denenir
+    if delivered_any or not channels:
+        mark_user_notified(client, user_id, started_at)
+
+    return delivered_all and not failed_platforms
 
 
-
-
-
-def _send_notifications(
-    user: dict,
+def _send_telegram(
+    chat_id: str,
     jobs_by_platform: dict[str, list[dict]],
     no_results_platforms: list[str],
-    notif_method: str,
-    telegram_id: str | None,
-    email: str | None,
+    failed_platforms: list[str],
 ):
-    """Kullanıcıya bildirim gönderir."""
-
-    # Telegram
-    if notif_method in ("telegram", "both") and telegram_id:
-        message = format_job_notification(jobs_by_platform, no_results_platforms)
-        success = send_telegram_message(chat_id=telegram_id, message=message)
+    """Mesajları sırayla gönderir; her biri için (başarılı mı, ilan id'leri) üretir."""
+    messages = format_job_messages(jobs_by_platform, no_results_platforms, failed_platforms)
+    for i, (message, job_ids) in enumerate(messages, 1):
+        success = send_telegram_message(chat_id=chat_id, message=message)
         if success:
-            logger.info("  📱 Telegram bildirimi gönderildi")
+            logger.info(f"  📱 Telegram mesajı gönderildi ({i}/{len(messages)})")
         else:
-            logger.error("  ❌ Telegram bildirimi gönderilemedi")
+            logger.error(f"  ❌ Telegram mesajı gönderilemedi ({i}/{len(messages)})")
+        yield success, job_ids
 
-    # E-posta
-    if notif_method in ("email", "both") and email:
-        total = sum(len(jobs) for jobs in jobs_by_platform.values())
-        subject = f"KariyerRadarı — {total} Yeni İş İlanı" if total > 0 else "KariyerRadarı — Günlük Rapor"
-        html_body = format_email_html(jobs_by_platform, no_results_platforms)
-        success = send_email_notification(
-            to_email=email,
-            subject=subject,
-            html_body=html_body,
-        )
-        if success:
-            logger.info("  📧 E-posta bildirimi gönderildi")
-        else:
-            logger.error("  ❌ E-posta bildirimi gönderilemedi")
+
+def _send_email(
+    to_email: str,
+    jobs_by_platform: dict[str, list[dict]],
+    no_results_platforms: list[str],
+    failed_platforms: list[str],
+):
+    """Tek e-posta gönderir; (başarılı mı, ilan id'leri) üretir."""
+    job_ids = [job["id"] for jobs in jobs_by_platform.values() for job in jobs]
+    subject = (
+        f"KariyerRadarı — {len(job_ids)} Yeni İş İlanı"
+        if job_ids
+        else "KariyerRadarı — Günlük Rapor"
+    )
+    success = send_email_notification(
+        to_email=to_email,
+        subject=subject,
+        html_body=format_email_html(jobs_by_platform, no_results_platforms, failed_platforms),
+    )
+    if success:
+        logger.info("  📧 E-posta bildirimi gönderildi")
+    else:
+        logger.error("  ❌ E-posta bildirimi gönderilemedi")
+    yield success, job_ids
 
 
 if __name__ == "__main__":

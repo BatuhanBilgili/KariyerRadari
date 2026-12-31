@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 import requests
 from bs4 import BeautifulSoup
 
+from scrapers.common import matches_keywords
+
 logger = logging.getLogger(__name__)
 
 ROOT_URL = "https://kariyer.ariteknokent.com.tr"
@@ -131,20 +133,11 @@ def scrape_itu(keywords: list[str] | None = None) -> list[dict]:
         logger.info(f"İTÜ Arı Teknokent: {len(all_jobs)} ilan bulundu.")
 
     except requests.RequestException as e:
-        logger.error(f"İTÜ Arı Teknokent sayfasına erişilemedi: {e}")
-    except Exception as e:
-        logger.error(f"İTÜ scraping hatası: {e}")
+        raise RuntimeError(f"İTÜ Arı Teknokent sayfasına erişilemedi: {e}") from e
 
     # Keyword filtresi (opsiyonel — İTÜ ilanları garip başlıklı olabilir)
     if keywords:
-        filtered = []
-        for job in all_jobs:
-            title_lower = (job.get("title") or "").lower()
-            for kw in keywords:
-                if kw.lower() in title_lower:
-                    filtered.append(job)
-                    break
-        return filtered
+        return [j for j in all_jobs if matches_keywords(j["title"], keywords)]
 
     return all_jobs
 

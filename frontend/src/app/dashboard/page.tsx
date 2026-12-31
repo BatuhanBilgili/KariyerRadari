@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useCallback, useEffect, type KeyboardEvent, type ChangeEvent } from "react";
+import { loadScript } from "@/lib/loadScript";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import {
   PLATFORM_INFO,
@@ -224,21 +225,14 @@ export default function DashboardPage() {
   };
 
   // Dynamic PDF.js Loader
-  const loadPdfJS = (): Promise<any> => {
-    return new Promise((resolve, reject) => {
-      if (typeof window === "undefined") return reject();
-      if ((window as any).pdfjsLib) return resolve((window as any).pdfjsLib);
-
-      const script = document.createElement("script");
-      script.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js";
-      script.onload = () => {
-        const pdfjsLib = (window as any).pdfjsLib;
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js";
-        resolve(pdfjsLib);
-      };
-      script.onerror = reject;
-      document.head.appendChild(script);
-    });
+  const loadPdfJS = async (): Promise<any> => {
+    await loadScript(
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js",
+      "sha512-ml/QKfG3+Yes6TwOzQb7aCNtJF4PUyha6R3w8pSTo/VJSywl7ZreYvvtUso7fKevpsI+pYVVwnu82YO0q3V6eg=="
+    );
+    const pdfjsLib = (window as any).pdfjsLib;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js";
+    return pdfjsLib;
   };
 
   // File Change Handler
@@ -261,7 +255,11 @@ export default function DashboardPage() {
         reader.onload = async (event) => {
           const typedarray = new Uint8Array(event.target?.result as ArrayBuffer);
           try {
-            const pdf = await pdfjsLib.getDocument(typedarray).promise;
+            const pdf = await pdfjsLib.getDocument({
+              data: typedarray,
+              // Zararlı bir PDF'in sayfada kod çalıştırmasını önler (CVE-2024-4367)
+              isEvalSupported: false,
+            }).promise;
             let fullText = "";
             for (let i = 1; i <= pdf.numPages; i++) {
               const page = await pdf.getPage(i);
@@ -284,21 +282,21 @@ export default function DashboardPage() {
   };
 
   // Save Supabase Sync
-  const saveToSupabase = async () => {
+  const saveToSupabase = async (): Promise<boolean> => {
     try {
       const { getSupabaseClient } = await import("@/lib/supabase");
       const supabase = getSupabaseClient();
-      if (!supabase) return;
+      if (!supabase) return false;
 
-      // Tek kullanıcılı (kendi veritabanınız) sistem olduğu için tarayıcıda bir ID oluşturup onu kullanıyoruz
-      let userId = localStorage.getItem("tr_user_id");
-      if (!userId) {
-        userId = crypto.randomUUID();
-        localStorage.setItem("tr_user_id", userId);
+      // Satır, giriş yapan hesaba aittir (RLS: auth.uid() = users.id)
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert("Ayarlar yalnızca bu tarayıcıya kaydedildi. Veritabanına kaydetmek için Kurulum sayfasından giriş yapın.");
+        return false;
       }
 
       const { error } = await supabase.from("users").upsert({
-        id: userId,
+        id: session.user.id,
         email: email || null,
         telegram_chat_id: telegramChatId || null,
         notification_method: notifMethod,
@@ -320,16 +318,19 @@ export default function DashboardPage() {
 
       if (error) {
         console.error("Supabase kaydetme hatası:", error);
-        alert("Veritabanına kaydedilirken bir hata oluştu: " + error.message + "\n\n(Lütfen Supabase'den RLS ayarlarını kapattığınızdan emin olun)");
+        alert("Veritabanına kaydedilirken bir hata oluştu: " + error.message);
+        return false;
       }
+      return true;
     } catch (e: any) {
       console.error("Supabase sync hatası:", e);
       alert("Bağlantı hatası: " + e.message);
+      return false;
     }
   };
 
   // Save settings
-  const saveSettings = () => {
+  const saveSettings = async () => {
     if (typeof window !== "undefined") {
       localStorage.setItem("tr_email", email);
       localStorage.setItem("tr_telegram_chat_id", telegramChatId);
@@ -350,7 +351,7 @@ export default function DashboardPage() {
       localStorage.setItem("tr_old_cv_text", oldCvText);
     }
 
-    saveToSupabase();
+    if (!(await saveToSupabase())) return;
     setShowSaved(true);
     setTimeout(() => setShowSaved(false), 3000);
   };

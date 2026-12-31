@@ -2,18 +2,24 @@ name: Scrape Jobs & Send Notifications
 
 on:
   schedule:
-    # UTC 06:00 = Türkiye 09:00
-    - cron: '0 6 * * *'
-    # UTC 09:00 = Türkiye 12:00
-    - cron: '0 9 * * *'
-  
+    # Her saat çalışır; bildirim saati gelmemiş kullanıcılar taranmadan atlanır.
+    # Saat başları yoğun olduğu için 17. dakika seçildi.
+    - cron: '17 * * * *'
+
   # Manuel tetikleme (test için)
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Üst üste binen çalışmalar aynı ilanı iki kez gönderebilir
+concurrency:
+  group: scrape-and-notify
 
 jobs:
   scrape-and-notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -39,4 +45,5 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           WEBSITE_URL: ${{ secrets.WEBSITE_URL }}
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' }}
         run: python main.py

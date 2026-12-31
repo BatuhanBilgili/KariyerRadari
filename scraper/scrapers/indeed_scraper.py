@@ -6,6 +6,8 @@ import uuid
 import logging
 from datetime import datetime, timezone
 
+from scrapers.common import HOURS_OLD, clean_value
+
 logger = logging.getLogger(__name__)
 
 
@@ -18,13 +20,10 @@ def scrape_indeed(
     """
     Indeed'den iş ilanlarını çeker (python-jobspy kütüphanesi ile).
     """
-    try:
-        from jobspy import scrape_jobs
-    except ImportError:
-        logger.error("python-jobspy kurulu değil!")
-        return []
+    from jobspy import scrape_jobs
 
     all_jobs = []
+    errors = []
 
     # Varsayılan olarak boş liste gelirse "Tüm lokasyonlar" (None) yap
     loc_list = locations if locations and len(locations) > 0 else [None]
@@ -39,11 +38,12 @@ def scrape_indeed(
                     search_term=keyword,
                     location=loc,
                     results_wanted=results_wanted,
-                    hours_old=24,
+                    hours_old=HOURS_OLD,
                     country_indeed=country,
                 )
+                errors.extend(jobs_df.attrs.get("errors", {}).values())
 
-                if jobs_df is None or jobs_df.empty:
+                if jobs_df.empty:
                     logger.info(f"Indeed'de '{keyword}' ({loc or 'Global'}) için sonuç bulunamadı.")
                     continue
 
@@ -51,12 +51,12 @@ def scrape_indeed(
                     job = {
                         "id": str(uuid.uuid4()),
                         "platform": "indeed",
-                        "title": str(row.get("title", "")).strip(),
-                        "company": str(row.get("company", "")).strip() or None,
-                        "location": str(row.get("location", "")).strip() or None,
+                        "title": clean_value(row.get("title")),
+                        "company": clean_value(row.get("company")),
+                        "location": clean_value(row.get("location")),
                         "work_type": _detect_work_type(row),
-                        "url": str(row.get("job_url", "")).strip() or None,
-                        "description": str(row.get("description", "")).strip() or None,
+                        "url": clean_value(row.get("job_url")),
+                        "description": clean_value(row.get("description")),
                         "external_id": str(
                             row.get("id", row.get("job_url", str(uuid.uuid4())))
                         ).strip(),
@@ -73,6 +73,7 @@ def scrape_indeed(
 
             except Exception as e:
                 logger.error(f"Indeed scraping hatası ('{keyword}', Konum: {loc}): {e}")
+                errors.append(str(e))
                 continue
 
     seen = set()
@@ -81,6 +82,9 @@ def scrape_indeed(
         if job["external_id"] not in seen:
             seen.add(job["external_id"])
             unique_jobs.append(job)
+
+    if errors and not unique_jobs:
+        raise RuntimeError(f"Indeed taranamadı: {errors[-1]}")
 
     logger.info(f"Indeed toplam: {len(unique_jobs)} benzersiz ilan.")
     return unique_jobs

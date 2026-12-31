@@ -4,7 +4,9 @@ Telegram Bot API ile kullanıcılara iş ilanı bildirimi gönderir.
 """
 
 import os
+import time
 import logging
+from html import escape
 from typing import Optional
 
 import requests
@@ -12,6 +14,8 @@ import requests
 logger = logging.getLogger(__name__)
 
 TELEGRAM_API = "https://api.telegram.org"
+MAX_MESSAGE_LENGTH = 4096
+MAX_ATTEMPTS = 3
 
 
 def send_telegram_message(
@@ -25,7 +29,7 @@ def send_telegram_message(
 
     Args:
         chat_id: Kullanıcının Telegram chat ID'si
-        message: Gönderilecek mesaj (HTML formatı desteklenir)
+        message: Gönderilecek mesaj (HTML formatı desteklenir, en fazla 4096 karakter)
         bot_token: Bot token (env'den alınır, verilmezse)
         parse_mode: Mesaj formatı (HTML veya Markdown)
 
@@ -39,133 +43,118 @@ def send_telegram_message(
 
     url = f"{TELEGRAM_API}/bot{token}/sendMessage"
 
-    # Telegram mesaj limiti 4096 karakter
-    # Uzun mesajları parçala
-    messages = _split_message(message, max_length=4096)
-
-    for msg in messages:
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             response = requests.post(
                 url,
                 json={
                     "chat_id": chat_id,
-                    "text": msg,
+                    "text": message,
                     "parse_mode": parse_mode,
                     "disable_web_page_preview": True,
                 },
                 timeout=30,
             )
-
-            if response.status_code == 200:
-                logger.info(f"Telegram mesajı gönderildi → {chat_id}")
-            else:
-                logger.error(
-                    f"Telegram API hatası: {response.status_code} — {response.text}"
-                )
-                return False
-
-        except Exception as e:
-            logger.error(f"Telegram gönderim hatası: {e}")
+        except requests.RequestException as e:
+            # Hata metni token içeren URL'yi barındırabilir, loga yazılmaz
+            logger.error(f"Telegram gönderim hatası: {type(e).__name__}")
             return False
 
-    return True
+        if response.status_code == 200:
+            return True
 
-
-def format_job_notification(
-    jobs_by_platform: dict[str, list[dict]],
-    no_results_platforms: list[str],
-) -> str:
-    """
-    İş ilanlarını Telegram mesaj formatına dönüştürür.
-
-    Args:
-        jobs_by_platform: Platform bazında ilanlar {platform_name: [jobs]}
-        no_results_platforms: Yeni ilan bulunamayan platformlar
-
-    Returns:
-        str: Formatlanmış HTML mesaj
-    """
-    lines = ["<b>KariyerRadarı — Yeni İş İlanları</b>\n"]
-
-    total_jobs = 0
-
-    for platform_name, jobs in jobs_by_platform.items():
-        if not jobs:
+        if response.status_code == 429 and attempt < MAX_ATTEMPTS:
+            wait = response.json().get("parameters", {}).get("retry_after", 5)
+            logger.warning(f"Telegram hız sınırı, {wait} saniye bekleniyor...")
+            time.sleep(min(wait, 60))
             continue
 
-        for job in jobs:
-            total_jobs += 1
-            work_type_label = {
-                "remote": "Remote",
-                "hybrid": "Hybrid",
-                "onsite": "Onsite",
-                "unknown": "Belirtilmemiş",
-            }.get(job.get("work_type", "unknown"), "Bilinmiyor")
+        logger.error(f"Telegram API hatası: {response.status_code} — {response.text}")
+        return False
 
-            lines.append(f"<b>Platform:</b> {platform_name}")
-            lines.append(
-                f'<b>Pozisyon:</b> {job.get("title", "Bilinmiyor")}'
-                + (f' @ {job["company"]}' if job.get("company") else "")
-            )
-            lines.append(f"<b>Tür:</b> {work_type_label}")
+    return False
 
-            if job.get("location"):
-                lines.append(f'<b>Şehir:</b> {job["location"]}')
 
-            if job.get("url"):
-                lines.append(
-                    f'<a href="{job["url"]}">İlan İçin Tıklayınız</a>'
-                )
+WORK_TYPE_LABELS = {
+    "remote": "Remote",
+    "hybrid": "Hybrid",
+    "onsite": "Onsite",
+    "unknown": "Belirtilmemiş",
+}
 
-            if job.get("cv_builder_url"):
-                cv_url = job["cv_builder_url"]
-                if "localhost" in cv_url:
-                    lines.append(
-                        f'<b>CV/Kapak Mektubu:</b> <code>{cv_url}</code>\n<i>(Linki kopyalayıp tarayıcınızda açın)</i>'
-                    )
-                else:
-                    lines.append(
-                        f'<a href="{cv_url}">Bu İlan İçin CV/Kapak Mektubu Oluştur</a>'
-                    )
 
-            if job.get("ai_summary"):
-                lines.append(f'\n<b>AI Özet:</b> {job["ai_summary"]}')
+def format_job_messages(
+    jobs_by_platform: dict[str, list[dict]],
+    no_results_platforms: list[str],
+    failed_platforms: list[str],
+) -> list[tuple[str, list[str]]]:
+    """
+    İş ilanlarını Telegram mesajlarına dönüştürür.
 
-            lines.append("\n━━━━━━━━━━━━━━━━\n")
+    Returns:
+        (mesaj, mesajdaki ilanların id'leri) listesi. İlanlar mesajların ortasından
+        bölünmez; böylece bir mesaj gitmezse hangi ilanların gitmediği bilinir.
+    """
+    blocks: list[tuple[str, str | None]] = [
+        ("<b>KariyerRadarı — Yeni İş İlanları</b>\n", None)
+    ]
+    for platform_name, jobs in jobs_by_platform.items():
+        blocks.extend((_format_job(platform_name, job), job["id"]) for job in jobs)
 
-    # Sonuç bulunamayan platformlar
     for platform in no_results_platforms:
-        lines.append(
-            f"<b>{platform}</b> platformu için bugün yeni gösterilecek "
-            "ilan bulunmamaktadır.\n"
+        blocks.append(
+            (f"<b>{escape(platform)}</b> platformunda bugün yeni ilan bulunmamaktadır.", None)
+        )
+    for platform in failed_platforms:
+        blocks.append(
+            (f"⚠️ <b>{escape(platform)}</b> bugün taranamadı, ilanlar eksik olabilir.", None)
         )
 
-    # Özet
-    if total_jobs > 0:
-        lines.append(f"\nBugün toplam <b>{total_jobs}</b> yeni ilan bulundu.")
-    else:
-        lines.append("\nBugün hiçbir platformda yeni ilan bulunamadı.")
+    total = sum(len(jobs) for jobs in jobs_by_platform.values())
+    if total:
+        blocks.append((f"\nBugün toplam <b>{total}</b> yeni ilan bulundu.", None))
 
+    messages: list[tuple[str, list[str]]] = []
+    text, job_ids = "", []
+    for block, job_id in blocks:
+        if text and len(text) + 1 + len(block) > MAX_MESSAGE_LENGTH:
+            messages.append((text, job_ids))
+            text, job_ids = "", []
+        text = f"{text}\n{block}" if text else block
+        if job_id:
+            job_ids.append(job_id)
+    messages.append((text, job_ids))
+    return messages
+
+
+def _format_job(platform_name: str, job: dict) -> str:
+    """Tek bir ilanı biçimlendirir. İlandan gelen metinler HTML için kaçırılır."""
+    title = escape((job.get("title") or "Bilinmiyor")[:200])
+    company = f" @ {escape(job['company'][:100])}" if job.get("company") else ""
+    work_type = WORK_TYPE_LABELS.get(job.get("work_type", "unknown"), "Bilinmiyor")
+    lines = [
+        f"<b>Platform:</b> {escape(platform_name)}",
+        f"<b>Pozisyon:</b> {title}{company}",
+        f"<b>Tür:</b> {work_type}",
+    ]
+
+    if job.get("location"):
+        lines.append(f"<b>Şehir:</b> {escape(job['location'][:100])}")
+    if job.get("url"):
+        lines.append(f'<a href="{escape(job["url"])}">İlan İçin Tıklayınız</a>')
+
+    if job.get("cv_builder_url"):
+        cv_url = escape(job["cv_builder_url"])
+        if "localhost" in cv_url:
+            lines.append(
+                f"<b>CV/Kapak Mektubu:</b> <code>{cv_url}</code>\n"
+                "<i>(Linki kopyalayıp tarayıcınızda açın)</i>"
+            )
+        else:
+            lines.append(f'<a href="{cv_url}">Bu İlan İçin CV/Kapak Mektubu Oluştur</a>')
+
+    if job.get("ai_summary"):
+        lines.append(f"\n<b>AI Özet:</b> {escape(job['ai_summary'][:1500])}")
+
+    lines.append("\n━━━━━━━━━━━━━━━━\n")
     return "\n".join(lines)
-
-
-def _split_message(message: str, max_length: int = 4096) -> list[str]:
-    """Uzun mesajları parçalara böler."""
-    if len(message) <= max_length:
-        return [message]
-
-    parts = []
-    while message:
-        if len(message) <= max_length:
-            parts.append(message)
-            break
-
-        # Son satır sonunu bul
-        split_pos = message.rfind("\n", 0, max_length)
-        if split_pos == -1:
-            split_pos = max_length
-
-        parts.append(message[:split_pos])
-        message = message[split_pos:].lstrip("\n")
-
-    return parts

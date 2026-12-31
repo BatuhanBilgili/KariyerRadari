@@ -1,18 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect } from "react";
-import { initSupabaseClient } from "@/lib/supabase";
+import { useState, useEffect, type FormEvent } from "react";
+import { getSupabaseClient, initSupabaseClient } from "@/lib/supabase";
 
 export default function SetupPage() {
   const [supabaseUrl, setSupabaseUrl] = useState("");
   const [supabaseAnonKey, setSupabaseAnonKey] = useState("");
   const [isSaved, setIsSaved] = useState(false);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [signedInAs, setSignedInAs] = useState<string | null>(null);
+  const [loginError, setLoginError] = useState("");
+
+  const refreshSession = async () => {
+    const { data } = (await getSupabaseClient()?.auth.getSession()) ?? {};
+    setSignedInAs(data?.session?.user.email ?? null);
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       setSupabaseUrl(localStorage.getItem("talentRadar_supabaseUrl") || "");
       setSupabaseAnonKey(localStorage.getItem("talentRadar_supabaseAnonKey") || "");
+      refreshSession();
     }
   }, []);
 
@@ -21,9 +31,35 @@ export default function SetupPage() {
       alert("Lütfen URL ve Anon Key giriniz.");
       return;
     }
-    initSupabaseClient(supabaseUrl, supabaseAnonKey);
+    initSupabaseClient(supabaseUrl.trim(), supabaseAnonKey.trim());
+    refreshSession();
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 3000);
+  };
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setLoginError("Önce yukarıdan veritabanınızı bağlayın.");
+      return;
+    }
+    const { error } = await supabase.auth.signInWithPassword({
+      email: loginEmail.trim(),
+      password: loginPassword,
+    });
+    setLoginPassword("");
+    if (error) {
+      setLoginError(`Giriş yapılamadı: ${error.message}`);
+      return;
+    }
+    refreshSession();
+  };
+
+  const handleLogout = async () => {
+    await getSupabaseClient()?.auth.signOut();
+    refreshSession();
   };
 
   return (
@@ -91,8 +127,34 @@ export default function SetupPage() {
               {isSaved ? "✓ Bağlandı ve Kaydedildi" : "Bağla ve Kaydet"}
             </button>
             
+            <h2 style={{ margin: "var(--space-xl) 0 var(--space-md)", color: "var(--accent-primary)" }}>2. Giriş Yapın</h2>
+            {signedInAs ? (
+              <div style={{ display: "flex", gap: "var(--space-md)", alignItems: "center", flexWrap: "wrap" }}>
+                <span>✓ Giriş yapıldı: <strong>{signedInAs}</strong></span>
+                <button type="button" onClick={handleLogout} className="btn btn-outline btn-sm">Çıkış Yap</button>
+              </div>
+            ) : (
+              <form onSubmit={handleLogin}>
+                <p style={{ marginBottom: "var(--space-lg)", color: "var(--text-secondary)", fontSize: "0.95rem" }}>
+                  Ayarlarınızı ve CV&apos;nizi yalnızca siz görebilin diye, kendi Supabase projenizde oluşturduğunuz hesapla giriş yapın (aşağıda Adım 1).
+                </p>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="login-email">E-posta</label>
+                  <input id="login-email" type="email" required autoComplete="username" className="form-input"
+                    value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="login-password">Şifre</label>
+                  <input id="login-password" type="password" required autoComplete="current-password" className="form-input"
+                    value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} />
+                </div>
+                {loginError && <p role="alert" style={{ marginBottom: "var(--space-md)", color: "#ef4444" }}>{loginError}</p>}
+                <button type="submit" className="btn btn-primary">Giriş Yap</button>
+              </form>
+            )}
+
             <div style={{ marginTop: "1rem", fontSize: "0.85rem", color: "var(--text-muted)" }}>
-              Bağladıktan sonra doğrudan <Link href="/dashboard/" style={{ color: "var(--accent-primary)" }}>Dashboard</Link>'a gidebilirsiniz.
+              Giriş yaptıktan sonra doğrudan <Link href="/dashboard/" style={{ color: "var(--accent-primary)" }}>Dashboard</Link>'a gidebilirsiniz.
             </div>
           </div>
 
@@ -110,7 +172,13 @@ export default function SetupPage() {
                   <li>Sol menüden <strong>SQL Editor</strong>'e gidin.</li>
                   <li>
                     GitHub reposundaki <code>supabase/migrations/001_initial_schema.sql</code> dosyasının içeriğini kopyalayıp çalıştırın.
-                    *(Veya repodaki yeni eklenen SQL güncellemelerini de çalıştırın)*
+                    Veritabanını daha önce kurduysanız bunun yerine <code>002_secure_users_and_schedule.sql</code> dosyasını çalıştırın.
+                  </li>
+                  <li>
+                    <strong>Authentication → Users → Add user</strong> ile kendinize bir hesap oluşturun (<strong>Auto Confirm User</strong> işaretli olsun). Yukarıdaki girişte bu hesabı kullanacaksınız.
+                  </li>
+                  <li>
+                    <strong>Authentication → Sign In / Providers</strong> bölümünde <strong>Allow new users to sign up</strong> seçeneğini kapatın; böylece başkası projenizde hesap açamaz.
                   </li>
                   <li>
                     Sol menüden <strong>Project Settings → API</strong> bölümüne gidin.
