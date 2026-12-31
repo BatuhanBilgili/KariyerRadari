@@ -1,532 +1,398 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect, type ChangeEvent } from "react";
-import DOMPurify from "dompurify";
-import { loadScript } from "@/lib/loadScript";
-import { generateWithGemini, buildCVPrompt } from "@/lib/gemini";
-import { type JobListing } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import CvField from "@/components/CvField";
+import Document from "@/components/Document";
+import { findUnknownNumbers, generateCv, type CvRequest, type CvResult } from "@/lib/gemini";
+import { fetchJob, fetchSentJobs, safeUrl, type SentJob } from "@/lib/jobs";
+import { downloadPdf } from "@/lib/pdf";
+import { DEFAULT_PROFILE, loadProfile, saveProfile, type Profile } from "@/lib/profile";
+import type { JobListing } from "@/lib/types";
 
-// ---- Örnek ilanlar (demo data) ----
-const DEMO_JOBS: JobListing[] = [
-  {
-    id: "1",
-    platform: "linkedin",
-    title: "Senior Software Engineer — Backend",
-    company: "Trendyol",
-    location: "Istanbul, Turkey",
-    work_type: "hybrid",
-    url: "https://linkedin.com/jobs/1",
-    description: "Backend development with Go and Kubernetes...",
-    ai_summary: "Trendyol, İstanbul merkezli backend pozisyonu. Go, Kubernetes ve mikroservis deneyimi arıyor. Minimum 5 yıl deneyim gerekli. Hybrid çalışma modeli.",
-    external_id: "linkedin_1",
-    posted_at: "2026-07-13T09:00:00Z",
-    scraped_at: "2026-07-13T10:00:00Z",
-  },
-  {
-    id: "2",
-    platform: "indeed",
-    title: "Data Scientist — ML Platform",
-    company: "Getir",
-    location: "Istanbul, Turkey",
-    work_type: "remote",
-    url: "https://indeed.com/jobs/2",
-    description: "Machine learning platform development...",
-    ai_summary: "Getir ML Platform ekibine katılacak Data Scientist arıyor. Python, TensorFlow, MLOps deneyimi isteniyor. Full remote çalışma imkanı. Rekabetçi maaş.",
-    external_id: "indeed_1",
-    posted_at: "2026-07-13T08:00:00Z",
-    scraped_at: "2026-07-13T10:00:00Z",
-  },
-  {
-    id: "3",
-    platform: "itu",
-    title: "Yazılım Geliştirici — Startup",
-    company: "TechX Yazılım A.Ş.",
-    location: "İTÜ Arı Teknokent",
-    work_type: "onsite",
-    url: "https://kariyer.ariteknokent.com.tr/ilan/3",
-    description: "Full stack web development...",
-    ai_summary: "İTÜ Arı Teknokent bünyesindeki startup, React ve Node.js bilen full stack geliştirici arıyor. Mezun veya son sınıf öğrencileri de başvurabilir.",
-    external_id: "itu_3",
-    posted_at: "2026-07-12T14:00:00Z",
-    scraped_at: "2026-07-13T10:00:00Z",
-  },
-];
+type Tab = "match" | "cv" | "letter";
+type Target = { title: string; company: string; description: string; url?: string };
 
-export default function CVBuilderPage() {
-  // Form state
-  const [geminiKey, setGeminiKey] = useState("");
-  const [jobTitle, setJobTitle] = useState("");
-  const [company, setCompany] = useState("");
-  const [jobDescription, setJobDescription] = useState("");
-  const [githubUrl, setGithubUrl] = useState("");
-  const [kaggleUrl, setKaggleUrl] = useState("");
-  const [linkedinUrl, setLinkedinUrl] = useState("");
-  const [oldCvText, setOldCvText] = useState("");
+const EMPTY_TARGET: Target = { title: "", company: "", description: "" };
+const TAB_NAMES: Record<Tab, string> = { match: "Uyum", cv: "CV", letter: "Ön yazı" };
 
-  // Options state
-  const [createCV, setCreateCV] = useState(true);
-  const [createCoverLetter, setCreateCoverLetter] = useState(true);
+const toTarget = (job: JobListing): Target => ({
+  title: job.title,
+  company: job.company ?? "",
+  description: job.description ?? "",
+  url: safeUrl(job.url),
+});
 
-  // Output state
-  const [result, setResult] = useState("");
-  const [loading, setLoading] = useState(false);
+export default function CvBuilderPage() {
+  const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
+  const [ready, setReady] = useState(false);
+  const [jobs, setJobs] = useState<SentJob[]>([]);
+  const [target, setTarget] = useState<Target>(EMPTY_TARGET);
+  const [jobId, setJobId] = useState("");
+  const [editingCv, setEditingCv] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [wantCv, setWantCv] = useState(true);
+  const [wantLetter, setWantLetter] = useState(true);
+  const [language, setLanguage] = useState<CvRequest["language"]>("auto");
+
+  const [result, setResult] = useState<CvResult | null>(null);
+  const [tab, setTab] = useState<Tab>("match");
+  const [editingResult, setEditingResult] = useState(false);
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  // Önceki turlarda onaylananlar; yeniden hazırlanırken unutulmasın
+  const [accepted, setAccepted] = useState<string[]>([]);
+  const [edited, setEdited] = useState(false);
+  const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const resultRef = useRef<HTMLDivElement>(null);
 
-  // Load profile settings & URL parameters
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      // Load saved profile data
-      setGeminiKey(localStorage.getItem("tr_gemini_api_key") || "");
-      setGithubUrl(localStorage.getItem("tr_github_url") || "");
-      setKaggleUrl(localStorage.getItem("tr_kaggle_url") || "");
-      setLinkedinUrl(localStorage.getItem("tr_linkedin_url") || "");
-      setOldCvText(localStorage.getItem("tr_old_cv_text") || "");
-
-      // Check URL parameters for job details
-      const params = new URLSearchParams(window.location.search);
-      const jobId = params.get("jobId");
-      if (jobId) {
-        const foundJob = DEMO_JOBS.find((j) => j.id === jobId);
-        if (foundJob) {
-          setJobTitle(foundJob.title);
-          setCompany(foundJob.company || "");
-          setJobDescription(foundJob.description || foundJob.ai_summary || "");
-        } else {
-          fetchJobFromSupabase(jobId);
+    const load = async () => {
+      const linkedId = new URLSearchParams(window.location.search).get("jobId");
+      try {
+        const { profile, signedIn } = await loadProfile();
+        setProfile(profile);
+        setEditingCv(!profile.old_cv_text);
+        setShowSettings(!profile.gemini_api_key);
+        const [sent, linked] = await Promise.all([
+          fetchSentJobs(),
+          linkedId && signedIn ? fetchJob(linkedId) : null,
+        ]);
+        setJobs(sent ?? []);
+        if (linked) {
+          setJobId(linked.id);
+          setTarget(toTarget(linked));
+        } else if (linkedId) {
+          setError(
+            signedIn
+              ? "Bu ilan artık kayıtlı değil. İlan metnini aşağıya yapıştırabilirsin."
+              : "İlan bilgilerinin dolması için Kurulum sayfasından giriş yap, sonra bağlantıya yeniden bas."
+          );
         }
+      } catch (err) {
+        setError((err as Error).message);
       }
-    }
+      setReady(true);
+    };
+    load();
   }, []);
 
-  const fetchJobFromSupabase = async (id: string) => {
+  const setField = (field: keyof Profile, value: string) => setProfile((p) => ({ ...p, [field]: value }));
+
+  const chooseJob = (id: string) => {
+    const job = jobs.find((j) => j.id === id);
+    setJobId(id);
+    setTarget(job ? toTarget(job) : EMPTY_TARGET);
+    setError("");
+  };
+
+  const saveMyDetails = async () => {
+    setNote("");
+    setError("");
     try {
-      const { getSupabaseClient } = await import("@/lib/supabase");
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        setError("İlan bilgisini almak için önce Kurulum sayfasından veritabanınızı bağlayıp giriş yapın.");
-        return;
-      }
-
-      const { data, error } = await supabase
-        .from("job_listings")
-        .select("*")
-        .eq("id", id)
-        .single();
-
-      if (data && !error) {
-        setJobTitle(data.title);
-        setCompany(data.company || "");
-        setJobDescription(data.description || data.ai_summary || "");
-      } else {
-        setError("İlan bilgisi alınamadı. Kurulum sayfasından giriş yaptığınızdan emin olun.");
-      }
-    } catch (e) {
-      console.error("Supabase'den ilan çekilemedi:", e);
+      const where = await saveProfile(profile);
+      setNote(where === "database" ? "Kaydedildi." : "Yalnızca bu tarayıcıya kaydedildi.");
+      setEditingCv(!profile.old_cv_text);
+    } catch (err) {
+      setError((err as Error).message);
     }
   };
 
-  const generateCV = async () => {
-    if (!geminiKey.trim()) {
-      setError("Lütfen Gemini API Key girin veya Dashboard'da profilinize kaydedin.");
-      return;
-    }
-    if (!jobDescription.trim()) {
-      setError("Lütfen iş ilanı açıklamasını girin.");
-      return;
-    }
-    if (!createCV && !createCoverLetter) {
-      setError("Lütfen en az bir oluşturma seçeneği (CV veya Kapak Mektubu) seçin.");
+  const generate = async (extra: string[]) => {
+    const problem = !target.description.trim()
+      ? "Önce ilan metnini ekle."
+      : !profile.old_cv_text.trim()
+        ? "Önce CV'ni ekle."
+        : !wantCv && !wantLetter
+          ? "CV veya ön yazıdan en az birini seç."
+          : !profile.gemini_api_key.trim()
+            ? "Gemini anahtarın eksik. \"Anahtar ve bağlantılar\" bölümünden ekle."
+            : "";
+    setError(problem);
+    if (problem) {
+      if (!profile.gemini_api_key.trim()) setShowSettings(true);
       return;
     }
 
-    setLoading(true);
-    setError("");
-    setResult("");
-
+    setStatus("Hazırlanıyor, genelde yarım dakikadan kısa sürer…");
     try {
-      let prompt = "";
-      if (createCV && createCoverLetter) {
-        prompt = buildCVPrompt(jobDescription, jobTitle, company, {
-          github_url: githubUrl,
-          kaggle_url: kaggleUrl,
-          linkedin_url: linkedinUrl,
-          old_cv_text: oldCvText,
-        });
-      } else if (createCV) {
-        prompt = `Sen deneyimli bir İnsan Kaynakları uzmanı ve kariyer koçusun. Senden ATS (Applicant Tracking System) uyumlu bir CV oluşturmanı istiyorum.\n\nİş İlanı: ${jobTitle} @ ${company}\nAçıklama: ${jobDescription}\n\nKişisel Bilgiler:\nGitHub: ${githubUrl}\nKaggle: ${kaggleUrl}\nLinkedIn: ${linkedinUrl}\n\nMevcut CV: ${oldCvText}\n\nLütfen sadece ATS uyumlu, Markdown formatında bir CV oluştur. Başlık olarak ### 📄 CV kullan.`;
-      } else {
-        prompt = `Sen deneyimli bir İnsan Kaynakları uzmanısın. Senden bu iş ilanına özel profesyonel bir Kapak Mektubu (Cover Letter) oluşturmanı istiyorum.\n\nİş İlanı: ${jobTitle} @ ${company}\nAçıklama: ${jobDescription}\n\nKişisel Bilgiler:\nGitHub: ${githubUrl}\nKaggle: ${kaggleUrl}\nLinkedIn: ${linkedinUrl}\n\nMevcut CV: ${oldCvText}\n\nLütfen sadece Markdown formatında, ilana özel yazılmış bir Cover Letter oluştur. Başlık olarak ### ✉️ COVER LETTER kullan.`;
-      }
-
-      const output = await generateWithGemini(geminiKey, prompt);
+      const output = await generateCv(
+        profile.gemini_api_key,
+        {
+          jobTitle: target.title,
+          company: target.company,
+          jobDescription: target.description,
+          cvText: profile.old_cv_text,
+          links: [profile.github_url, profile.linkedin_url, profile.kaggle_url],
+          wantCv,
+          wantLetter,
+          language,
+          confirmed: extra,
+        },
+        (seconds) => setStatus(`Google şu an yoğun, ${seconds} saniye sonra yeniden denenecek…`)
+      );
       setResult(output);
+      setConfirmed([]);
+      setAccepted(extra);
+      setEdited(false);
+      setEditingResult(false);
+      // Onaylananlar eklendiyse kullanıcı belgenin son halini görmek ister
+      setTab(extra.length ? (wantCv ? "cv" : "letter") : "match");
+      requestAnimationFrame(() => resultRef.current?.scrollIntoView({ block: "start" }));
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Bir hata oluştu. API key'inizi veya bağlantınızı kontrol edin."
+        err instanceof TypeError ? "Bağlantı kurulamadı. İnternetini kontrol edip tekrar dene." : (err as Error).message
       );
-    } finally {
-      setLoading(false);
     }
+    setStatus("");
   };
 
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(result);
-  };
+  const busy = Boolean(status);
+  const tabs = (["match", "cv", "letter"] as Tab[]).filter((t) => t === "match" || result?.[t]);
+  const text = result && tab !== "match" ? result[tab] : "";
+  const unknownNumbers = text
+    ? findUnknownNumbers(text, [
+        profile.old_cv_text, target.description, target.title, target.company,
+        profile.github_url, profile.linkedin_url, profile.kaggle_url,
+      ])
+    : [];
 
-  const loadMarkedAndHtml2Pdf = async (): Promise<{ marked: any, html2pdf: any }> => {
-    await Promise.all([
-      loadScript(
-        "https://cdnjs.cloudflare.com/ajax/libs/marked/4.3.0/marked.min.js",
-        "sha512-zAs8dHhwlTbfcVGRX1x0EZAH/L99NjAFzX6muwOcOJc7dbGFNaW4O7b9QOyCMRYBNjO+E0Kx6yLDsiPQhhWm7g=="
-      ),
-      loadScript(
-        "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js",
-        "sha512-GsLlZN/3F2ErC5ifS5QtgpiJtWd43JWSuIgh7mbzZ8zBps+dvLusV+eNQATqgA/HdeKFVgA5v3S/cIrLF7QnIg=="
-      ),
-    ]);
-    return { marked: (window as any).marked, html2pdf: (window as any).html2pdf };
-  };
-
-  const downloadPDFFile = async () => {
-    if (!result) return;
+  const download = async () => {
+    const name = [target.company, TAB_NAMES[tab]].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]/g, "");
     try {
-      const { marked, html2pdf } = await loadMarkedAndHtml2Pdf();
-      
-      // Convert Markdown to HTML
-      // Metin, dışarıdan gelen ilan açıklamasından etkilenir; içine gizlenmiş kod temizlenir
-      const htmlContent = DOMPurify.sanitize(marked.parse(result));
-      
-      // Create temporary container
-      const element = document.createElement("div");
-      element.innerHTML = htmlContent;
-      
-      // Styling rules for clean resume layout
-      element.style.padding = "30px";
-      element.style.color = "#1f2937";
-      element.style.backgroundColor = "#ffffff";
-      element.style.fontFamily = "'Inter', sans-serif";
-      element.style.fontSize = "11px";
-      element.style.lineHeight = "1.5";
-      
-      const headers = element.querySelectorAll("h1, h2, h3, h4");
-      headers.forEach((h: any) => {
-        h.style.color = "#111827";
-        h.style.borderBottom = "1px solid #e5e7eb";
-        h.style.paddingBottom = "4px";
-        h.style.marginTop = "16px";
-        h.style.marginBottom = "8px";
-        h.style.fontWeight = "700";
-      });
-      
-      const lists = element.querySelectorAll("ul, ol");
-      lists.forEach((l: any) => {
-        l.style.paddingLeft = "16px";
-        l.style.marginBottom = "8px";
-      });
-
-      const opt = {
-        margin: 10,
-        filename: `${company.toLowerCase().replace(/[^a-z0-9]/g, "_")}_basvuru_belgeleri.pdf`,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-      };
-
-      html2pdf().from(element).set(opt).save();
-    } catch (err) {
-      alert("PDF yükleyici hazırlanamadı. Lütfen internet bağlantınızı kontrol edin.");
+      await downloadPdf(text, `${name}.pdf`);
+    } catch {
+      setError("PDF hazırlanamadı. Sayfayı yenileyip tekrar dene.");
     }
-  };
-
-  const downloadMDFile = () => {
-    const element = document.createElement("a");
-    const file = new Blob([result], { type: "text/markdown;charset=utf-8" });
-    element.href = URL.createObjectURL(file);
-    const fileName = `${company.toLowerCase().replace(/[^a-z0-9]/g, "_")}_basvuru_belgeleri.md`;
-    element.download = fileName;
-    document.body.appendChild(element);
-    element.click();
-    document.body.removeChild(element);
   };
 
   return (
-    <>
-      {/* Navbar */}
-      <nav className="navbar">
-        <div className="container navbar-inner">
-          <Link href="/" className="navbar-logo">
-            KariyerRadarı
-          </Link>
-          <ul className="navbar-links">
-            <li><Link href="/setup/">Kurulum</Link></li>
-            <li><Link href="/dashboard/">Dashboard</Link></li>
-            <li><Link href="/cv-builder/">CV Builder</Link></li>
-          </ul>
-        </div>
-      </nav>
-
-      <div className="page-header">
-        <div className="container">
-          <h1 className="page-title">AI CV & Cover Letter Builder</h1>
-          <p className="page-subtitle">
-            İş ilanını yapıştırın veya listeden seçin. Profil bilgileriniz otomatik doldurulur ve ATS uyumlu belgeler oluşturulur.
-          </p>
-        </div>
+    <div className="wrap">
+      <div className="page-head">
+        <h1>İlana göre CV hazırla</h1>
+        <p>CV&apos;ni ilanın istediklerine göre yeniden düzenler ve ön yazı taslağı yazar. Yapay zekaya CV&apos;nde olmayanı eklememesi söylenir, ama hata yapabilir; göndermeden önce oku.</p>
       </div>
 
-      <div className="page-content">
-        <div className="container">
-          <div className="grid-2">
-            {/* Sol: Form */}
-            <div>
-              {/* API Key */}
-              <div className="card" style={{ marginBottom: "var(--space-xl)" }}>
-                <h3 style={{ marginBottom: "var(--space-lg)", fontWeight: 700 }}>
-                  Gemini API Key
-                </h3>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="gemini-key">API Key</label>
-                  <input
-                    id="gemini-key"
-                    type="password"
-                    className="form-input"
-                    placeholder="AIzaSy..."
-                    value={geminiKey}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setGeminiKey(e.target.value)}
-                  />
-                  <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "var(--space-xs)" }}>
-                    Profil bilgileriniz ve API anahtarınız tarayıcınızda (localStorage) saklanır.
-                  </p>
-                </div>
+      <div className="cv-grid">
+        <div className="cv-form">
+          <section aria-labelledby="step-job">
+            <h2 id="step-job">İlan</h2>
+            {jobs.length > 0 && (
+              <div className="field">
+                <label htmlFor="job-pick">Sana gönderilen ilanlardan seç</label>
+                <select id="job-pick" value={jobId} onChange={(e) => chooseJob(e.target.value)}>
+                  <option value="">Başka bir ilan yapıştıracağım</option>
+                  {jobId && !jobs.some((j) => j.id === jobId) && <option value={jobId}>{target.title}</option>}
+                  {jobs.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.title}{job.company ? `, ${job.company}` : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
-
-              {/* Seçenekler */}
-              <div className="card" style={{ marginBottom: "var(--space-xl)" }}>
-                <h3 style={{ marginBottom: "var(--space-lg)", fontWeight: 700 }}>
-                  Oluşturulacak Belgeler
-                </h3>
-                <div className="form-group" style={{ display: "flex", gap: "var(--space-xl)" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-xs)" }}>
-                    <input
-                      type="checkbox"
-                      id="opt-cv"
-                      checked={createCV}
-                      onChange={(e) => setCreateCV(e.target.checked)}
-                      style={{ transform: "scale(1.2)", cursor: "pointer" }}
-                    />
-                    <label htmlFor="opt-cv" style={{ cursor: "pointer", fontWeight: 600 }}>ATS CV</label>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-xs)" }}>
-                    <input
-                      type="checkbox"
-                      id="opt-cover"
-                      checked={createCoverLetter}
-                      onChange={(e) => setCreateCoverLetter(e.target.checked)}
-                      style={{ transform: "scale(1.2)", cursor: "pointer" }}
-                    />
-                    <label htmlFor="opt-cover" style={{ cursor: "pointer", fontWeight: 600 }}>Cover Letter (Kapak Mektubu)</label>
-                  </div>
-                </div>
+            )}
+            <div className="two">
+              <div className="field">
+                <label htmlFor="job-title">Pozisyon</label>
+                <input id="job-title" type="text" value={target.title} onChange={(e) => setTarget({ ...target, title: e.target.value })} />
               </div>
-
-              {/* İlan Bilgileri */}
-              <div className="card" style={{ marginBottom: "var(--space-xl)" }}>
-                <h3 style={{ marginBottom: "var(--space-lg)", fontWeight: 700 }}>
-                  İş İlanı Bilgileri
-                </h3>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="job-title">Pozisyon Adı</label>
-                  <input
-                    id="job-title"
-                    type="text"
-                    className="form-input"
-                    placeholder="Senior Software Engineer"
-                    value={jobTitle}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setJobTitle(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="company-name">Şirket</label>
-                  <input
-                    id="company-name"
-                    type="text"
-                    className="form-input"
-                    placeholder="Google, Trendyol, ..."
-                    value={company}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setCompany(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="job-desc">İlan Açıklaması</label>
-                  <textarea
-                    id="job-desc"
-                    className="form-textarea"
-                    placeholder="İş ilanının tam metnini buraya yapıştırın..."
-                    value={jobDescription}
-                    onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setJobDescription(e.target.value)}
-                    style={{ minHeight: "200px" }}
-                  />
-                </div>
+              <div className="field">
+                <label htmlFor="job-company">Şirket</label>
+                <input id="job-company" type="text" value={target.company} onChange={(e) => setTarget({ ...target, company: e.target.value })} />
               </div>
-
-              {/* Profil Bilgileri */}
-              <div className="card" style={{ marginBottom: "var(--space-xl)" }}>
-                <h3 style={{ marginBottom: "var(--space-lg)", fontWeight: 700 }}>
-                  Profil Bilgileriniz
-                </h3>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="cv-github">GitHub URL</label>
-                  <input
-                    id="cv-github"
-                    type="url"
-                    className="form-input"
-                    placeholder="https://github.com/username"
-                    value={githubUrl}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setGithubUrl(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="cv-kaggle">Kaggle URL</label>
-                  <input
-                    id="cv-kaggle"
-                    type="url"
-                    className="form-input"
-                    placeholder="https://kaggle.com/username"
-                    value={kaggleUrl}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setKaggleUrl(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="cv-linkedin">LinkedIn URL</label>
-                  <input
-                    id="cv-linkedin"
-                    type="url"
-                    className="form-input"
-                    placeholder="https://linkedin.com/in/username"
-                    value={linkedinUrl}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setLinkedinUrl(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="cv-old">Mevcut CV (Metin)</label>
-                  <textarea
-                    id="cv-old"
-                    className="form-textarea"
-                    placeholder="Mevcut CV'nizin içeriği..."
-                    value={oldCvText}
-                    onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setOldCvText(e.target.value)}
-                    style={{ minHeight: "150px" }}
-                  />
-                </div>
-              </div>
-
-              {/* Generate Button */}
-              <button
-                className="btn btn-primary btn-lg"
-                onClick={generateCV}
-                disabled={loading}
-                type="button"
-                style={{ width: "100%" }}
-              >
-                {loading ? (
-                  <>
-                    <span className="loading-spinner" style={{ width: 18, height: 18 }} />
-                    AI Belgeleri Oluşturuyor...
-                  </>
-                ) : (
-                  "CV & Cover Letter Oluştur"
-                )}
-              </button>
-
-              {error && (
-                <div
-                  className="card"
-                  style={{
-                    marginTop: "var(--space-md)",
-                    padding: "var(--space-md)",
-                    borderColor: "rgba(239, 68, 68, 0.3)",
-                  }}
-                >
-                  <p style={{ color: "var(--accent-danger)", fontSize: "0.9rem" }}>
-                    {error}
+            </div>
+            <div className="field">
+              <label htmlFor="job-text">İlan metni</label>
+              {jobId && !target.description && (
+                <div className="notice strong" style={{ marginBottom: 10 }}>
+                  <p>
+                    Bu ilanın açıklaması otomatik alınamadı.{" "}
+                    {target.url ? (
+                      <><a href={target.url} target="_blank" rel="noopener noreferrer">İlanı aç</a>, metnini kopyalayıp buraya yapıştır.</>
+                    ) : "Metnini bulup buraya yapıştır."}
                   </p>
                 </div>
               )}
+              <textarea id="job-text" value={target.description} onChange={(e) => setTarget({ ...target, description: e.target.value })} />
             </div>
+          </section>
 
-            {/* Sağ: Sonuç */}
-            <div>
-              <div className="card" style={{ position: "sticky", top: "80px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-lg)" }}>
-                  <h3 style={{ fontWeight: 700 }}>Sonuç</h3>
-                  {result && (
-                    <div style={{ display: "flex", gap: "var(--space-xs)" }}>
+          <section aria-labelledby="step-cv">
+            <h2 id="step-cv">CV&apos;n</h2>
+            {!ready ? (
+              <p className="hint" role="status">Bilgilerin yükleniyor…</p>
+            ) : editingCv ? (
+              <CvField value={profile.old_cv_text} onChange={(value) => setField("old_cv_text", value)} />
+            ) : (
+              <div className="saved-row">
+                <span>Kayıtlı CV&apos;n kullanılacak</span>
+                <button type="button" className="link" onClick={() => setEditingCv(true)}>Göster veya değiştir</button>
+              </div>
+            )}
+          </section>
+
+          <section aria-labelledby="step-output">
+            <h2 id="step-output">Ne hazırlansın?</h2>
+            <div className="choices" style={{ marginTop: 8 }}>
+              <label><input type="checkbox" checked={wantCv} onChange={(e) => setWantCv(e.target.checked)} />CV</label>
+              <label><input type="checkbox" checked={wantLetter} onChange={(e) => setWantLetter(e.target.checked)} />Ön yazı</label>
+            </div>
+            <div className="field" style={{ marginTop: 8 }}>
+              <label htmlFor="language">Dil</label>
+              <select id="language" value={language} onChange={(e) => setLanguage(e.target.value as CvRequest["language"])}>
+                <option value="auto">İlan hangi dildeyse</option>
+                <option value="tr">Türkçe</option>
+                <option value="en">İngilizce</option>
+              </select>
+            </div>
+          </section>
+
+          <details open={showSettings} onToggle={(e) => setShowSettings(e.currentTarget.open)}>
+            <summary>Anahtar ve bağlantılar</summary>
+            <div className="field">
+              <label htmlFor="gemini-key">Gemini anahtarı</label>
+              <p className="hint">
+                Ücretsiz anahtarı <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>&apos;dan alırsın.
+              </p>
+              <input id="gemini-key" type="password" autoComplete="off" value={profile.gemini_api_key} onChange={(e) => setField("gemini_api_key", e.target.value)} />
+            </div>
+            {([["linkedin_url", "LinkedIn"], ["github_url", "GitHub"], ["kaggle_url", "Kaggle"]] as const).map(([field, label]) => (
+              <div className="field" key={field}>
+                <label htmlFor={field}>{label} bağlantın</label>
+                <input id={field} type="url" value={profile[field]} onChange={(e) => setField(field, e.target.value)} />
+              </div>
+            ))}
+          </details>
+
+          {ready && (editingCv || showSettings) && (
+            <p className="actions" style={{ marginTop: 16 }}>
+              <button type="button" className="button secondary" onClick={saveMyDetails}>Bilgilerimi kaydet</button>
+              <span role="status">{note}</span>
+            </p>
+          )}
+
+          <button type="button" className="button generate" disabled={!ready || busy} onClick={() => generate([])}>
+            {busy ? "Hazırlanıyor…" : "Hazırla"}
+          </button>
+          {status && <p className="hint" role="status" style={{ marginTop: 10 }}>{status}</p>}
+          {error && <p className="notice error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
+          <p className="small" style={{ marginTop: 12 }}>
+            CV&apos;n ve ilan metni Google Gemini&apos;ye gönderilir. Ücretsiz planda Google bunları ürünlerini geliştirmek için kullanabilir.
+          </p>
+        </div>
+
+        <div className="result" ref={resultRef}>
+          {!result ? (
+            <div className="placeholder">
+              <h2>Sonuç burada çıkacak</h2>
+              <ul>
+                <li>İlanın istedikleriyle CV&apos;nin karşılaştırması</li>
+                <li>CV&apos;nde görünmeyen şartlar</li>
+                <li>Düzenleyip PDF olarak indirebileceğin CV ve ön yazı</li>
+              </ul>
+              {ready && !profile.old_cv_text && (
+                <p style={{ marginTop: 16 }}>
+                  CV&apos;ni daha önce kaydettiysen <Link href="/setup/">giriş yapınca</Link> kendiliğinden gelir.
+                </p>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="tabs" role="tablist" aria-label="Sonuç">
+                {tabs.map((t) => (
+                  <button
+                    key={t} type="button" role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls="panel"
+                    onClick={() => { setTab(t); setEditingResult(false); }}
+                  >
+                    {TAB_NAMES[t]}
+                  </button>
+                ))}
+              </div>
+
+              <div role="tabpanel" id="panel" aria-labelledby={`tab-${tab}`}>
+                {tab === "match" ? (
+                  <>
+                    <h3>Sende olanlar</h3>
+                    {result.matches.length ? (
+                      <table style={{ marginTop: 8 }}>
+                        <thead><tr><th scope="col">İlan istiyor</th><th scope="col">CV&apos;nde</th></tr></thead>
+                        <tbody>
+                          {result.matches.map((m, i) => <tr key={i}><td>{m.requirement}</td><td>{m.evidence}</td></tr>)}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p>İlanla doğrudan eşleşen bir şey bulunamadı. Bu ilan sana uygun olmayabilir.</p>
+                    )}
+
+                    <h3>CV&apos;nde görünmeyenler</h3>
+                    {result.missing.length ? (
+                      <>
+                        <p>Gerçekten sende olan varsa işaretle, belgeler onunla yeniden hazırlansın.</p>
+                        <div style={{ marginTop: 6 }}>
+                          {result.missing.map((item) => (
+                            <div key={item}>
+                              <label className="check">
+                                <input
+                                  type="checkbox" checked={confirmed.includes(item)}
+                                  onChange={(e) => setConfirmed((c) => e.target.checked ? [...c, item] : c.filter((x) => x !== item))}
+                                />
+                                {item}
+                              </label>
+                            </div>
+                          ))}
+                        </div>
+                        {confirmed.length > 0 && edited && (
+                          <p className="notice strong" style={{ marginTop: 12 }}>Yeniden hazırlanınca elle yaptığın değişiklikler silinir.</p>
+                        )}
+                        {confirmed.length > 0 && (
+                          <button type="button" className="button" style={{ marginTop: 12 }} disabled={busy} onClick={() => generate([...accepted, ...confirmed])}>
+                            {busy ? "Hazırlanıyor…" : "Bunları ekleyip yeniden hazırla"}
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <p>Belirgin bir eksik bulunamadı.</p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="toolbar">
+                      <button type="button" className="button" onClick={download}>PDF indir</button>
+                      <button type="button" className="button secondary" onClick={() => setEditingResult((v) => !v)}>
+                        {editingResult ? "Düzenlemeyi bitir" : "Düzenle"}
+                      </button>
                       <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={copyToClipboard}
-                        type="button"
+                        type="button" className="button secondary"
+                        onClick={() => navigator.clipboard.writeText(text).then(() => setNote("Kopyalandı."), () => setNote("Kopyalanamadı."))}
                       >
                         Kopyala
                       </button>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={downloadPDFFile}
-                        type="button"
-                      >
-                        PDF İndir
-                      </button>
-                      <button
-                        className="btn btn-outline btn-sm"
-                        onClick={downloadMDFile}
-                        type="button"
-                      >
-                        Markdown İndir
-                      </button>
+                      <span role="status" className="muted" style={{ alignSelf: "center" }}>{!editingCv && !showSettings && note}</span>
                     </div>
-                  )}
-                </div>
-
-                {loading ? (
-                  <div className="empty-state" style={{ padding: "var(--space-3xl) 0" }}>
-                    <div className="loading-dots" style={{ justifyContent: "center", display: "flex", marginBottom: "var(--space-md)" }}>
-                      <span />
-                      <span />
-                      <span />
-                    </div>
-                    <p style={{ color: "var(--text-secondary)" }}>
-                      Yapay zeka belgelerinizi oluşturuyor...
-                    </p>
-                    <p style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginTop: "var(--space-sm)" }}>
-                      Bu işlem 15-30 saniye sürebilir.
-                    </p>
-                  </div>
-                ) : result ? (
-                  <div className="cv-output" style={{ whiteSpace: "pre-wrap", fontFamily: "var(--font-sans)", maxHeight: "600px", overflowY: "auto" }}>
-                    {result}
-                  </div>
-                ) : (
-                  <div className="empty-state">
-                    <h4 className="empty-state-title">Henüz Sonuç Yok</h4>
-                    <p className="empty-state-desc">
-                      Sol taraftaki formu doldurup veya bir ilandan yönlenip &quot;CV & Cover Letter Oluştur&quot; butonuna
-                      tıklayın.
-                    </p>
-                  </div>
+                    {unknownNumbers.length > 0 && (
+                      <p className="notice strong" style={{ marginBottom: 16 }}>
+                        Şu sayılar CV&apos;nde ve ilanda geçmiyor, doğru olduklarını kontrol et: <strong>{unknownNumbers.join(", ")}</strong>
+                      </p>
+                    )}
+                    {editingResult ? (
+                      <textarea
+                        className="editor" aria-label={`${TAB_NAMES[tab]} metni`} value={text}
+                        onChange={(e) => {
+                          setResult({ ...result, [tab]: e.target.value });
+                          setEdited(true);
+                        }}
+                      />
+                    ) : (
+                      <Document markdown={text} />
+                    )}
+                  </>
                 )}
               </div>
-            </div>
-          </div>
+            </>
+          )}
         </div>
       </div>
-
-      <footer className="footer">
-        <div className="container">
-          <p>KariyerRadarı — Açık Kaynak İş İlanı Takip Platformu</p>
-        </div>
-      </footer>
-    </>
+    </div>
   );
 }

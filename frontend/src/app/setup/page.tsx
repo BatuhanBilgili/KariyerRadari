@@ -1,17 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { GITHUB_URL } from "@/components/Shell";
 import { getAnonKeyProblem, getSupabaseClient, initSupabaseClient } from "@/lib/supabase";
 
+const GUIDE_URL = `${GITHUB_URL}#readme`;
+
+/** Supabase'in İngilizce giriş hatalarını açıklar. */
+function describeLoginError(message: string): string {
+  if (/invalid login credentials/i.test(message)) return "E-posta veya şifre yanlış.";
+  if (/email not confirmed/i.test(message)) return "Bu hesap onaylanmamış. Supabase'de hesabı açarken Auto Confirm User işaretli olmalı.";
+  if (/fetch/i.test(message)) return "Veritabanına ulaşılamadı. Project URL ve anahtarı kontrol et.";
+  if (/api key/i.test(message)) return "Anahtar bu projeye ait değil. Supabase'den yeniden kopyala.";
+  return `Giriş yapılamadı: ${message}`;
+}
+
 export default function SetupPage() {
-  const [supabaseUrl, setSupabaseUrl] = useState("");
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState("");
-  const [isSaved, setIsSaved] = useState(false);
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
+  const [ready, setReady] = useState(false);
+  const [url, setUrl] = useState("");
+  const [anonKey, setAnonKey] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [editingDb, setEditingDb] = useState(false);
+  const [dbError, setDbError] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [signedInAs, setSignedInAs] = useState<string | null>(null);
   const [loginError, setLoginError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const refreshSession = async () => {
     const { data } = (await getSupabaseClient()?.auth.getSession()) ?? {};
@@ -19,263 +35,139 @@ export default function SetupPage() {
   };
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      setSupabaseUrl(localStorage.getItem("talentRadar_supabaseUrl") || "");
-      setSupabaseAnonKey(localStorage.getItem("talentRadar_supabaseAnonKey") || "");
-      refreshSession();
-    }
+    const load = async () => {
+      setUrl(localStorage.getItem("talentRadar_supabaseUrl") || "");
+      setAnonKey(localStorage.getItem("talentRadar_supabaseAnonKey") || "");
+      setConnected(Boolean(getSupabaseClient()));
+      await refreshSession();
+      setReady(true);
+    };
+    load();
   }, []);
 
-  const handleSaveDb = () => {
-    if (!supabaseUrl || !supabaseAnonKey) {
-      alert("Lütfen URL ve Anon Key giriniz.");
-      return;
-    }
-    const problem = getAnonKeyProblem(supabaseAnonKey.trim());
-    if (problem) {
-      alert(problem);
-      return;
-    }
-    initSupabaseClient(supabaseUrl.trim(), supabaseAnonKey.trim());
-    refreshSession();
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), 3000);
+  const connect = async (e: FormEvent) => {
+    e.preventDefault();
+    const problem = getAnonKeyProblem(anonKey.trim());
+    setDbError(problem ?? "");
+    if (problem) return;
+    const cleanUrl = url.trim().replace(/\/+$/, "");
+    initSupabaseClient(cleanUrl, anonKey.trim());
+    setUrl(cleanUrl);
+    setConnected(true);
+    setEditingDb(false);
+    await refreshSession();
   };
 
-  const handleLogin = async (e: FormEvent) => {
+  const login = async (e: FormEvent) => {
     e.preventDefault();
     setLoginError("");
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      setLoginError("Önce yukarıdan veritabanınızı bağlayın.");
-      return;
-    }
-    const { error } = await supabase.auth.signInWithPassword({
-      email: loginEmail.trim(),
-      password: loginPassword,
-    });
-    setLoginPassword("");
-    if (error) {
-      setLoginError(`Giriş yapılamadı: ${error.message}`);
-      return;
-    }
-    refreshSession();
+    setBusy(true);
+    const { error } = await getSupabaseClient()!.auth.signInWithPassword({ email: email.trim(), password });
+    setPassword("");
+    setBusy(false);
+    if (error) setLoginError(describeLoginError(error.message));
+    else await refreshSession();
   };
 
-  const handleLogout = async () => {
+  const logout = async () => {
     await getSupabaseClient()?.auth.signOut();
-    refreshSession();
+    await refreshSession();
   };
 
   return (
-    <>
-      {/* Navbar */}
-      <nav className="navbar">
-        <div className="container navbar-inner">
-          <Link href="/" className="navbar-logo">
-            KariyerRadarı
-          </Link>
-          <ul className="navbar-links">
-            <li><Link href="/setup/">Kurulum</Link></li>
-            <li><Link href="/dashboard/">Dashboard</Link></li>
-            <li><Link href="/cv-builder/">CV Builder</Link></li>
-          </ul>
-        </div>
-      </nav>
-
-      <div className="page-header">
-        <div className="container container-narrow">
-          <h1 className="page-title">Sistemi Bağla & Kurulum (BYOD)</h1>
-          <p className="page-subtitle">
-            KariyerRadarı tamamen merkeziyetsizdir. Kendi Supabase veritabanınızı bağlayın ve 
-            otomasyon için GitHub hesabınızı kullanın. Sunucu masrafı sıfır!
-          </p>
-        </div>
+    <div className="wrap narrow">
+      <div className="page-head">
+        <h1>Kurulum</h1>
+        <p>Herkes kendi kopyasını kurar, böylece ayarların ve CV&apos;n yalnızca senin hesaplarında durur.</p>
       </div>
 
-      <div className="page-content">
-        <div className="container container-narrow">
-          
-          {/* Adım 0: DB Bağlantısı */}
-          <div className="card" style={{ marginBottom: "var(--space-3xl)", border: "2px solid var(--accent-primary)", padding: "var(--space-xl)" }}>
-            <h2 style={{ marginBottom: "var(--space-md)", color: "var(--accent-primary)" }}>1. Veritabanınızı Bağlayın</h2>
-            <p style={{ marginBottom: "var(--space-lg)", color: "var(--text-secondary)", fontSize: "0.95rem" }}>
-              Kendi Supabase projenizi açtıktan (aşağıdaki rehbere bakın) sonra URL ve Anon Key değerlerini buraya girin. 
-              Bu bilgiler sadece sizin tarayıcınızda (localStorage) şifrelenmeden tutulur, hiçbir sunucuya gitmez.
-            </p>
-            
-            <div className="form-group">
-              <label className="form-label" htmlFor="supabase-url">Supabase Project URL</label>
-              <input
-                id="supabase-url"
-                type="url"
-                className="form-input"
-                placeholder="https://[PROJE-ID].supabase.co"
-                value={supabaseUrl}
-                onChange={(e) => setSupabaseUrl(e.target.value)}
-              />
-            </div>
-            
-            <div className="form-group">
-              <label className="form-label" htmlFor="supabase-anon-key">Supabase Anon (Public) Key</label>
-              <input
-                id="supabase-anon-key"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                className="form-input"
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                value={supabaseAnonKey}
-                onChange={(e) => setSupabaseAnonKey(e.target.value)}
-              />
-            </div>
-
-            <button onClick={handleSaveDb} className="btn btn-primary">
-              {isSaved ? "✓ Bağlandı ve Kaydedildi" : "Bağla ve Kaydet"}
-            </button>
-            
-            <h2 style={{ margin: "var(--space-xl) 0 var(--space-md)", color: "var(--accent-primary)" }}>2. Giriş Yapın</h2>
+      {ready && (
+        <ol className="guide">
+          <li>
+            <h2>Hesaplarını hazırla</h2>
             {signedInAs ? (
-              <div style={{ display: "flex", gap: "var(--space-md)", alignItems: "center", flexWrap: "wrap" }}>
-                <span>✓ Giriş yapıldı: <strong>{signedInAs}</strong></span>
-                <button type="button" onClick={handleLogout} className="btn btn-outline btn-sm">Çıkış Yap</button>
-              </div>
+              <p style={{ marginTop: 10 }}>Bunu yapmışsın. Gerekirse <a href={GUIDE_URL} target="_blank" rel="noopener noreferrer">rehbere</a> dönebilirsin.</p>
             ) : (
-              <form onSubmit={handleLogin}>
-                <p style={{ marginBottom: "var(--space-lg)", color: "var(--text-secondary)", fontSize: "0.95rem" }}>
-                  Ayarlarınızı ve CV&apos;nizi yalnızca siz görebilin diye, kendi Supabase projenizde oluşturduğunuz hesapla giriş yapın (aşağıda Adım 1).
+              <>
+                <p style={{ marginBlock: "10px 16px" }}>
+                  GitHub&apos;daki rehberi adım adım izle. Bitirince elinde şunlar olacak:
                 </p>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="login-email">E-posta</label>
-                  <input id="login-email" type="email" required autoComplete="username" className="form-input"
-                    value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} />
+                <ul>
+                  <li>GitHub&apos;da projenin sana ait bir kopyası</li>
+                  <li>Supabase&apos;te ayarlarının duracağı veritabanı ve kendi hesabın</li>
+                  <li>Telegram&apos;da sana mesaj atacak bot</li>
+                  <li>İstersen yapay zeka için Gemini anahtarı</li>
+                </ul>
+                <p className="actions" style={{ marginTop: 20 }}>
+                  <a href={GUIDE_URL} target="_blank" rel="noopener noreferrer" className="button">Kurulum rehberini aç</a>
+                </p>
+              </>
+            )}
+          </li>
+
+          <li>
+            <h2>Siteyi veritabanına bağla</h2>
+            {connected && !editingDb ? (
+              <p className="saved-row">
+                <span>Bağlı: {url.replace(/^https?:\/\//, "")}</span>
+                <button type="button" className="link" onClick={() => setEditingDb(true)}>Değiştir</button>
+              </p>
+            ) : (
+              <form onSubmit={connect}>
+                <div className="field">
+                  <label htmlFor="db-url">Project URL</label>
+                  <input id="db-url" type="url" required placeholder="https://proje-kodun.supabase.co" value={url} onChange={(e) => setUrl(e.target.value)} />
                 </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="login-password">Şifre</label>
-                  <input id="login-password" type="password" required autoComplete="current-password" className="form-input"
-                    value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} />
+                <div className="field">
+                  <label htmlFor="db-key">Publishable (anon) anahtar</label>
+                  <p className="hint">Secret veya service_role anahtarını buraya girme.</p>
+                  <input id="db-key" type="text" required autoComplete="off" spellCheck={false} value={anonKey} onChange={(e) => setAnonKey(e.target.value)} />
                 </div>
-                {loginError && <p role="alert" style={{ marginBottom: "var(--space-md)", color: "#ef4444" }}>{loginError}</p>}
-                <button type="submit" className="btn btn-primary">Giriş Yap</button>
+                {dbError && <p className="notice error" role="alert" style={{ marginTop: 14 }}>{dbError}</p>}
+                <p className="actions" style={{ marginTop: 18 }}>
+                  <button type="submit" className="button">Bağla</button>
+                  {editingDb && <button type="button" className="link" onClick={() => setEditingDb(false)}>Vazgeç</button>}
+                </p>
+                <p className="hint" style={{ marginTop: 10 }}>Bu bilgiler yalnızca bu tarayıcıda saklanır.</p>
               </form>
             )}
+          </li>
 
-            <div style={{ marginTop: "1rem", fontSize: "0.85rem", color: "var(--text-muted)" }}>
-              Giriş yaptıktan sonra doğrudan <Link href="/dashboard/" style={{ color: "var(--accent-primary)" }}>Dashboard</Link>'a gidebilirsiniz.
-            </div>
-          </div>
-
-          <div className="setup-steps">
-            
-            {/* Adım 1: Supabase */}
-            <div className="setup-step">
-              <h3 className="setup-step-title">Adım 1: Supabase Veritabanı Kurulumu</h3>
-              <div className="setup-step-content">
-                <ol>
-                  <li>
-                    <a href="https://supabase.com" target="_blank" rel="noopener noreferrer">supabase.com</a> adresine gidin ve ücretsiz hesap açın.
-                  </li>
-                  <li><strong>"New Project"</strong> butonuna tıklayın. Proje adı: <code>KariyerRadari</code>, bölge: <strong>EU (Frankfurt)</strong> seçin.</li>
-                  <li>Sol menüden <strong>SQL Editor</strong>'e gidin.</li>
-                  <li>
-                    GitHub reposundaki <code>supabase/migrations/001_initial_schema.sql</code> dosyasının içeriğini kopyalayıp çalıştırın.
-                    Veritabanını daha önce kurduysanız bunun yerine <code>002_secure_users_and_schedule.sql</code> dosyasını çalıştırın.
-                  </li>
-                  <li>
-                    <strong>Authentication → Users → Add user</strong> ile kendinize bir hesap oluşturun (<strong>Auto Confirm User</strong> işaretli olsun). Yukarıdaki girişte bu hesabı kullanacaksınız.
-                  </li>
-                  <li>
-                    <strong>Authentication → Sign In / Providers</strong> bölümünde <strong>Allow new users to sign up</strong> seçeneğini kapatın; böylece başkası projenizde hesap açamaz.
-                  </li>
-                  <li>
-                    Sol menüden <strong>Project Settings → API</strong> bölümüne gidin.
-                  </li>
-                  <li>
-                    <strong>Project URL</strong> ve <strong>anon (public) key</strong> değerlerini not edip yukarıdaki forma girin!
-                  </li>
-                  <li>
-                    Ayrıca <strong>service_role key</strong>'i de not edin (bu key bir sonraki adımda GitHub Actions'a eklenecek).
-                  </li>
-                </ol>
-              </div>
-            </div>
-
-            {/* Adım 2: GitHub Fork */}
-            <div className="setup-step">
-              <h3 className="setup-step-title">Adım 2: Arka Plan Görevi İçin GitHub Fork</h3>
-              <div className="setup-step-content">
-                <p style={{ marginBottom: "1rem", color: "var(--text-secondary)" }}>
-                  Bu sitenin ilanları çekebilmesi için Python tabanlı Scraper'ın otomatik çalışması gerekir. Bunun için GitHub Actions kullanıyoruz.
+          <li>
+            <h2>Giriş yap</h2>
+            {signedInAs ? (
+              <p className="saved-row">
+                <span>Giriş yapıldı: {signedInAs}</span>
+                <button type="button" className="link" onClick={logout}>Çıkış yap</button>
+              </p>
+            ) : !connected ? (
+              <p style={{ marginTop: 10 }}>Önce yukarıdan veritabanını bağla.</p>
+            ) : (
+              <form onSubmit={login}>
+                <p style={{ marginTop: 10 }}>Supabase&apos;te kendin için açtığın hesabın e-postası ve şifresi.</p>
+                <div className="field">
+                  <label htmlFor="login-email">E-posta</label>
+                  <input id="login-email" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="login-password">Şifre</label>
+                  <input id="login-password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                </div>
+                {loginError && <p className="notice error" role="alert" style={{ marginTop: 14 }}>{loginError}</p>}
+                <p style={{ marginTop: 18 }}>
+                  <button type="submit" className="button" disabled={busy}>{busy ? "Giriş yapılıyor…" : "Giriş yap"}</button>
                 </p>
-                <ol>
-                  <li>
-                    <a href="https://github.com/BatuhanBilgili/KariyerRadar-" target="_blank" rel="noopener noreferrer">
-                      KariyerRadarı GitHub
-                    </a> sayfasına gidin ve sağ üstteki <strong>"Fork"</strong> butonuna tıklayın.
-                  </li>
-                  <li>
-                    Fork'ladığınız kendi reponuzda <strong>Settings → Secrets and variables → Actions</strong> bölümüne gidin.
-                  </li>
-                  <li>
-                    <strong>"New repository secret"</strong> diyerek aşağıdaki key'leri ekleyin:
-                    <ul>
-                      <li><code>SUPABASE_URL</code>: Supabase Project URL'iniz</li>
-                      <li><code>SUPABASE_SERVICE_ROLE_KEY</code>: Supabase service_role key (ASLA ARAYÜZE GİRMEYİN)</li>
-                      <li><code>TELEGRAM_BOT_TOKEN</code>: BotFather'dan aldığınız token (Aşağıdaki adıma bakın)</li>
-                      <li><code>GEMINI_API_KEY</code>: Google AI Studio API key (Aşağıdaki adıma bakın)</li>
-                    </ul>
-                  </li>
-                  <li>
-                    Repo ana sayfanızdaki <strong>Actions</strong> sekmesine tıklayın ve "I understand my workflows, go ahead and enable them" butonuna basarak otomasyonu aktifleştirin.
-                  </li>
-                </ol>
-              </div>
-            </div>
+              </form>
+            )}
+          </li>
 
-            {/* Adım 3: Telegram */}
-            <div className="setup-step">
-              <h3 className="setup-step-title">Adım 3: Telegram Bot Kurulumu</h3>
-              <div className="setup-step-content">
-                <ol>
-                  <li>Telegram'da <code>@BotFather</code> yazın ve <strong>/newbot</strong> komutuyla yeni bir bot oluşturun.</li>
-                  <li>BotFather'ın verdiği <strong>HTTP API Token</strong>'ı kopyalayın (GitHub Secrets'a eklenecek).</li>
-                  <li>
-                    Chat ID'nizi öğrenmek için Telegram'da <code>@userinfobot</code> adlı bota <strong>/start</strong> yazın.
-                    Bu Chat ID'yi daha sonra <strong>Dashboard</strong>'daki ayarlara gireceksiniz.
-                  </li>
-                  <li>Kendi oluşturduğunuz bota gidip <strong>/start</strong> yazarak aktif edin.</li>
-                </ol>
-              </div>
-            </div>
-
-            {/* Adım 4: Gemini */}
-            <div className="setup-step">
-              <h3 className="setup-step-title">Adım 4: Gemini API Key (AI Özellikleri - Opsiyonel)</h3>
-              <div className="setup-step-content">
-                <ol>
-                  <li><a href="https://aistudio.google.com" target="_blank" rel="noopener noreferrer">Google AI Studio</a> adresine gidin.</li>
-                  <li><strong>"Get API Key"</strong> butonuna tıklayıp yeni bir API Key oluşturun.</li>
-                  <li>Bu key'i hem GitHub Secrets'a (<code>GEMINI_API_KEY</code>) hem de <strong>Dashboard</strong>'daki Profil Bilgileri kısmına ekleyin.</li>
-                </ol>
-              </div>
-            </div>
-
-          </div>
-
-          {/* Dashboard'a yönlendirme */}
-          <div style={{ textAlign: "center", marginTop: "var(--space-3xl)" }}>
-            <Link href="/dashboard/" className="btn btn-primary btn-lg">
-              Kurulumu Tamamla ve Dashboard'a Git
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      <footer className="footer">
-        <div className="container">
-          <p>KariyerRadarı — Açık Kaynak İş İlanı Takip Platformu</p>
-        </div>
-      </footer>
-    </>
+          <li>
+            <h2>Ne aradığını yaz</h2>
+            <p style={{ marginBlock: "10px 18px" }}>Pozisyonları, şehirleri ve bildirimin nereye geleceğini seç.</p>
+            <Link href="/dashboard/#ayarlar" className={signedInAs ? "button" : "button secondary"}>Ayarları aç</Link>
+          </li>
+        </ol>
+      )}
+    </div>
   );
 }

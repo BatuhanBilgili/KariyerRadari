@@ -5,26 +5,6 @@
 export type NotificationMethod = "telegram" | "email" | "both";
 export type WorkType = "remote" | "hybrid" | "onsite";
 export type Platform = "linkedin" | "indeed" | "itu" | "bogazici";
-export type NotificationChannel = "telegram" | "email";
-
-export interface User {
-  id: string;
-  email: string | null;
-  telegram_chat_id: string | null;
-  notification_method: NotificationMethod;
-  notification_time: string;
-  timezone: string;
-  search_keywords: string[];
-  work_types: WorkType[];
-  platforms: Platform[];
-  github_url: string | null;
-  kaggle_url: string | null;
-  linkedin_url: string | null;
-  old_cv_text: string | null;
-  gemini_api_key: string | null;
-  created_at: string;
-  updated_at: string;
-}
 
 export interface JobListing {
   id: string;
@@ -41,60 +21,18 @@ export interface JobListing {
   scraped_at: string;
 }
 
-export interface SentNotification {
-  id: string;
-  user_id: string;
-  job_id: string;
-  channel: NotificationChannel;
-  sent_at: string;
-}
-
-// Form types
-export interface UserSettings {
-  email: string;
-  telegram_chat_id: string;
-  notification_method: NotificationMethod;
-  notification_time: string;
-  timezone: string;
-  search_keywords: string[];
-  work_types: WorkType[];
-  platforms: Platform[];
-  github_url: string;
-  kaggle_url: string;
-  linkedin_url: string;
-  old_cv_text: string;
-  gemini_api_key: string;
-}
-
-export interface CVRequest {
-  job_listing: JobListing;
-  user_profile: {
-    github_url: string;
-    kaggle_url: string;
-    linkedin_url: string;
-    old_cv_text: string;
-  };
-  gemini_api_key: string;
-}
-
-export interface CVResult {
-  cv_markdown: string;
-  cover_letter_markdown: string;
-  match_analysis: string;
-}
-
-// Platform display info
-export const PLATFORM_INFO: Record<Platform, { name: string; emoji: string; color: string }> = {
-  linkedin: { name: "LinkedIn", emoji: "", color: "#0A66C2" },
-  indeed: { name: "Indeed", emoji: "", color: "#2164F3" },
-  itu: { name: "İTÜ Arı Teknokent", emoji: "", color: "#CC0000" },
-  bogazici: { name: "Boğaziçi Kariyer", emoji: "", color: "#003366" },
+// Ekranda görünen adlar
+export const PLATFORM_NAMES: Record<Platform, string> = {
+  linkedin: "LinkedIn",
+  indeed: "Indeed",
+  itu: "İTÜ Arı Teknokent",
+  bogazici: "Boğaziçi Kariyer",
 };
 
-export const WORK_TYPE_INFO: Record<WorkType, { label: string; emoji: string }> = {
-  remote: { label: "Remote", emoji: "" },
-  hybrid: { label: "Hybrid", emoji: "" },
-  onsite: { label: "Onsite", emoji: "" },
+export const WORK_TYPE_NAMES: Record<WorkType, string> = {
+  remote: "Uzaktan",
+  hybrid: "Hibrit",
+  onsite: "Ofis",
 };
 
 // Popüler arama önerileri
