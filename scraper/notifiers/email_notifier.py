@@ -134,7 +134,7 @@ def format_email_html(
         <div style="padding:12px 16px;background:rgba(245,158,11,0.08);
                     border:1px solid rgba(245,158,11,0.3);border-radius:8px;
                     margin-bottom:8px;color:#fcd34d;font-size:13px;">
-          ⚠️ <b>{platform}</b> bugün taranamadı, ilanlar eksik olabilir.
+          ⚠️ <b>{platform}</b> bugün tam taranamadı, ilanlar eksik olabilir.
         </div>
         """)
 

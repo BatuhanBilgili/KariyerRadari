@@ -6,6 +6,8 @@ ATS uyumlu CV ve Cover Letter oluşturur.
 import os
 import logging
 
+from ai.gemini import DEFAULT_MODEL, generate_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -15,7 +17,7 @@ def generate_cv_and_cover_letter(
     job_description: str,
     user_profile: dict,
     api_key: str | None = None,
-    model: str = "gemini-2.5-flash",
+    model: str = DEFAULT_MODEL,
 ) -> dict | None:
     """
     İş ilanına özel ATS uyumlu CV ve Cover Letter oluşturur.
@@ -43,23 +45,9 @@ def generate_cv_and_cover_letter(
     prompt = _build_prompt(job_title, company, job_description, user_profile)
 
     try:
-        import google.generativeai as genai
-
-        genai.configure(api_key=key)
-        gen_model = genai.GenerativeModel(model)
-
-        response = gen_model.generate_content(
-            prompt,
-            generation_config=genai.types.GenerationConfig(
-                temperature=0.7,
-                max_output_tokens=4096,
-            ),
-        )
-
-        if response and response.text:
-            result = _parse_response(response.text)
-            logger.info("CV ve Cover Letter oluşturuldu.")
-            return result
+        text = generate_text(prompt, key, model=model, temperature=0.7, max_output_tokens=8192)
+        logger.info("CV ve Cover Letter oluşturuldu.")
+        return _parse_response(text)
 
     except Exception as e:
         logger.error(f"Gemini CV oluşturma hatası: {e}")

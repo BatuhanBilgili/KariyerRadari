@@ -7,13 +7,15 @@ import os
 import logging
 import time
 
+from ai.gemini import DEFAULT_MODEL, generate_text
+
 logger = logging.getLogger(__name__)
 
 
 def summarize_job(
     description: str,
     api_key: str | None = None,
-    model: str = "gemini-2.5-flash",
+    model: str = DEFAULT_MODEL,
 ) -> str | None:
     """
     İş ilanı açıklamasından Gemini ile Türkçe özet oluşturur.
@@ -42,23 +44,9 @@ def summarize_job(
     )
 
     try:
-        import google.generativeai as genai
-
-        genai.configure(api_key=key)
-        gen_model = genai.GenerativeModel(model)
-
-        response = gen_model.generate_content(
-            prompt,
-            generation_config=genai.types.GenerationConfig(
-                temperature=0.5,
-                max_output_tokens=300,
-            ),
-        )
-
-        if response and response.text:
-            summary = response.text.strip()
-            logger.info(f"Özet oluşturuldu ({len(summary)} karakter)")
-            return summary
+        summary = generate_text(prompt, key, model=model)
+        logger.info(f"Özet oluşturuldu ({len(summary)} karakter)")
+        return summary
 
     except Exception as e:
         logger.error(f"Gemini özet hatası: {e}")

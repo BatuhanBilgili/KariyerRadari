@@ -77,9 +77,42 @@ class LinkedInTest(unittest.TestCase):
     def test_blocked_search_is_an_error(self):
         blocked = pd.DataFrame()
         blocked.attrs = {"errors": {"linkedin": "response status code 429"}}
-        with patch("jobspy.scrape_jobs", return_value=blocked):
+        with (
+            patch("jobspy.scrape_jobs", return_value=blocked),
+            patch.object(linkedin_scraper.time, "sleep"),
+        ):
             with self.assertRaisesRegex(RuntimeError, "429"):
                 linkedin_scraper.scrape_linkedin(["x"])
+
+    def run_searches(self, keywords, results):
+        """results: arama başına (ilan id'leri, engellendi mi)"""
+        frames = []
+        for ids, blocked in results:
+            frame = pd.DataFrame([{"id": i, "title": "T", "company": "F"} for i in ids])
+            frame.attrs = {"errors": {"linkedin": "response status code 429"} if blocked else {}}
+            frames.append(frame)
+        errors = []
+        with (
+            patch("jobspy.scrape_jobs", side_effect=frames),
+            patch.object(linkedin_scraper.time, "sleep") as self.sleep,
+        ):
+            jobs = linkedin_scraper.scrape_linkedin(keywords, errors=errors)
+        return [j["external_id"] for j in jobs], errors
+
+    def test_blocked_search_is_retried_after_a_pause(self):
+        ids, errors = self.run_searches(["a", "b"], [([], True), (["1"], False), (["2"], False)])
+        self.assertEqual((ids, errors), (["1", "2"], []))
+        self.assertEqual(self.sleep.call_count, 1)
+
+    def test_partial_results_are_kept_and_reported(self):
+        ids, errors = self.run_searches(["a"], [(["1"], True), (["1", "2"], True)])
+        self.assertEqual(ids, ["1", "2"])
+        self.assertEqual(len(errors), 1)
+
+    def test_total_wait_is_limited(self):
+        self.run_searches([str(i) for i in range(64)], [(["1"], True)] * 128)
+        waited = sum(c.args[0] for c in self.sleep.call_args_list)
+        self.assertLessEqual(waited, linkedin_scraper.MAX_WAIT)
 
     def test_descriptions_stop_when_blocked(self):
         jobs = [
@@ -96,9 +129,28 @@ class LinkedInTest(unittest.TestCase):
 
         scraper._fetch_details.side_effect = fetch
         with patch.object(linkedin_scraper, "_detail_scraper", return_value=scraper):
-            linkedin_scraper.fetch_linkedin_descriptions(jobs, delay=0)
+            linkedin_scraper.fetch_linkedin_descriptions(jobs, delay=0, block_pause=0)
         self.assertEqual([j["description"] for j in jobs], ["Metin", None, None])
-        self.assertEqual(scraper._fetch_details.call_count, 2)
+        self.assertEqual(scraper._fetch_details.call_count, 3)
+
+    def test_descriptions_continue_after_one_pause(self):
+        jobs = [
+            {"platform": "linkedin", "external_id": f"li-{i}", "description": None} for i in range(3)
+        ]
+        scraper = MagicMock(warnings=[])
+        calls = []
+
+        def fetch(job_id):
+            calls.append(job_id)
+            if calls == ["0"]:
+                scraper.warnings.append("job 0: response status code 429 (blocked: use a proxy)")
+                return {}
+            return {"description": f"Metin {job_id}"}
+
+        scraper._fetch_details.side_effect = fetch
+        with patch.object(linkedin_scraper, "_detail_scraper", return_value=scraper):
+            linkedin_scraper.fetch_linkedin_descriptions(jobs, delay=0, block_pause=0)
+        self.assertEqual([j["description"] for j in jobs], ["Metin 0", "Metin 1", "Metin 2"])
 
 
 if __name__ == "__main__":

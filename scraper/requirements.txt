@@ -2,6 +2,5 @@ python-jobspy==1.5.1  # linkedin_scraper.py iç yapısına bağlı, testsiz yük
 supabase>=2.0.0
 requests>=2.31.0
 beautifulsoup4>=4.12.0
-google-generativeai>=0.8.0
 python-dotenv>=1.0.0
 resend>=2.0.0

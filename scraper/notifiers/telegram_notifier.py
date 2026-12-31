@@ -107,7 +107,7 @@ def format_job_messages(
         )
     for platform in failed_platforms:
         blocks.append(
-            (f"⚠️ <b>{escape(platform)}</b> bugün taranamadı, ilanlar eksik olabilir.", None)
+            (f"⚠️ <b>{escape(platform)}</b> bugün tam taranamadı, ilanlar eksik olabilir.", None)
         )
 
     total = sum(len(jobs) for jobs in jobs_by_platform.values())

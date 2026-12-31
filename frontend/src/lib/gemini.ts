@@ -6,18 +6,22 @@
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
+// Model değişirse scraper/ai/gemini.py içindeki de güncellenmeli
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
 interface GeminiResponse {
-  candidates: Array<{
-    content: {
-      parts: Array<{ text: string }>;
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string; thought?: boolean }>;
     };
+    finishReason?: string;
   }>;
 }
 
 export async function generateWithGemini(
   apiKey: string,
   prompt: string,
-  model: string = "gemini-2.5-flash"
+  model: string = DEFAULT_MODEL
 ): Promise<string> {
   const url = `${GEMINI_API_BASE}/${model}:generateContent?key=${apiKey}`;
 
@@ -32,7 +36,7 @@ export async function generateWithGemini(
       ],
       generationConfig: {
         temperature: 0.7,
-        maxOutputTokens: 4096,
+        maxOutputTokens: 8192,
       },
     }),
   });
@@ -43,7 +47,15 @@ export async function generateWithGemini(
   }
 
   const data: GeminiResponse = await response.json();
-  return data.candidates?.[0]?.content?.parts?.[0]?.text || "Sonuç oluşturulamadı.";
+  const candidate = data.candidates?.[0];
+  const text = (candidate?.content?.parts ?? [])
+    .filter((part) => !part.thought)
+    .map((part) => part.text ?? "")
+    .join("");
+  if (!text) return "Sonuç oluşturulamadı.";
+  return candidate?.finishReason === "MAX_TOKENS"
+    ? `${text}\n\n> ⚠️ Yanıt uzunluk sınırına takıldı, son kısmı eksik olabilir.`
+    : text;
 }
 
 export function buildCVPrompt(

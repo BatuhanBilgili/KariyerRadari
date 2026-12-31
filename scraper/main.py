@@ -205,6 +205,7 @@ def process_user(client, user: dict) -> bool:
     new_jobs_by_platform: dict[str, list[dict]] = {}
     no_results_platforms: list[str] = []
     failed_platforms: list[str] = []
+    partial_platforms: list[str] = []
     known_jobs = KnownJobs(get_known_jobs(client))
     stored_keys: set[tuple[str, str]] = set()
     queued_ids: set[str] = set()
@@ -220,12 +221,16 @@ def process_user(client, user: dict) -> bool:
         try:
             # İlanları çek
             if platform == "linkedin":
+                linkedin_errors: list[str] = []
                 jobs = scrape_linkedin(
                     keywords=user_keywords,
                     locations=user_locations,
                     experience_levels=user_experience_levels,
-                    work_types=user_work_types
+                    work_types=user_work_types,
+                    errors=linkedin_errors,
                 )
+                if linkedin_errors:
+                    partial_platforms.append(platform_display)
             elif platform == "indeed":
                 jobs = scrape_indeed(keywords=user_keywords, locations=user_locations)
             elif platform == "itu":
@@ -372,7 +377,7 @@ def process_user(client, user: dict) -> bool:
         send = _send_telegram if channel == "telegram" else _send_email
         target = telegram_id if channel == "telegram" else email
         for success, job_ids in send(
-            target, channel_jobs, no_results_platforms, failed_platforms
+            target, channel_jobs, no_results_platforms, failed_platforms + partial_platforms
         ):
             delivered_any = delivered_any or success
             delivered_all = delivered_all and success

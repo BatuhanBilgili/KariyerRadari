@@ -32,7 +32,7 @@ class ProcessUserTest(unittest.TestCase):
     def run_user(self, jobs, user=None, telegram=True, email=True, sent=None, known=(), indeed=()):
         client = MagicMock()
         client.table().select().eq().in_().execute.return_value.data = []
-        scrape = {"side_effect": jobs} if isinstance(jobs, Exception) else {"return_value": jobs}
+        scrape = {"side_effect": jobs} if isinstance(jobs, Exception) or callable(jobs) else {"return_value": jobs}
         telegram = {"side_effect": telegram} if isinstance(telegram, list) else {"return_value": telegram}
         with (
             patch.dict("os.environ", {"GEMINI_API_KEY": "", "WEBSITE_URL": "https://site"}),
@@ -106,6 +106,15 @@ class ProcessUserTest(unittest.TestCase):
     def test_scrape_failure_is_reported(self):
         self.assertFalse(self.run_user(RuntimeError("429")))
         self.assertIn("taranamadı", self.telegram.call_args.kwargs["message"])
+
+    def test_partial_scrape_is_reported_without_failing(self):
+        def scrape(errors, **_):
+            errors.append("429")
+            return [make_job()]
+
+        self.assertTrue(self.run_user(scrape))
+        self.assertIn("tam taranamadı", self.telegram.call_args.kwargs["message"])
+        self.assertEqual(self.recorded, [("1", "telegram")])
 
     def test_turkish_location_matches(self):
         for location in ("İstanbul", "istanbul", "ISTANBUL", "Turkey"):
