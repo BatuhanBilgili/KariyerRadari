@@ -27,6 +27,24 @@ export function getSupabaseClient(): SupabaseClient | null {
   return supabase;
 }
 
+/** Girilen anahtar kullanılamazsa nedenini, uygunsa null döndürür. */
+export function getAnonKeyProblem(key: string): string | null {
+  const secretWarning =
+    "Bu gizli (secret / service_role) anahtar, tüm verilere erişir ve siteye girilmemelidir. Publishable veya anon anahtarı kullanın.";
+  if (key.startsWith("sb_secret_")) return secretWarning;
+  if (/^sb_publishable_[\w-]+$/.test(key)) return null;
+
+  if (/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key)) {
+    try {
+      const payload = JSON.parse(atob(key.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+      return payload.role === "service_role" ? secretWarning : null;
+    } catch {
+      // Aşağıdaki genel açıklamaya düşer
+    }
+  }
+  return "Anon Key geçersiz görünüyor. Anahtar gizliyken (•••) kopyalanmış olabilir; Supabase'de yanındaki kopyala düğmesini kullanın. sb_publishable_ veya eyJ ile başlamalıdır.";
+}
+
 export function initSupabaseClient(url: string, anonKey: string): SupabaseClient {
   if (typeof window !== "undefined") {
     localStorage.setItem("talentRadar_supabaseUrl", url);

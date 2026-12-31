@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useEffect, type FormEvent } from "react";
-import { getSupabaseClient, initSupabaseClient } from "@/lib/supabase";
+import { getAnonKeyProblem, getSupabaseClient, initSupabaseClient } from "@/lib/supabase";
 
 export default function SetupPage() {
   const [supabaseUrl, setSupabaseUrl] = useState("");
@@ -29,6 +29,11 @@ export default function SetupPage() {
   const handleSaveDb = () => {
     if (!supabaseUrl || !supabaseAnonKey) {
       alert("Lütfen URL ve Anon Key giriniz.");
+      return;
+    }
+    const problem = getAnonKeyProblem(supabaseAnonKey.trim());
+    if (problem) {
+      alert(problem);
       return;
     }
     initSupabaseClient(supabaseUrl.trim(), supabaseAnonKey.trim());
@@ -115,7 +120,9 @@ export default function SetupPage() {
               <label className="form-label" htmlFor="supabase-anon-key">Supabase Anon (Public) Key</label>
               <input
                 id="supabase-anon-key"
-                type="password"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
                 className="form-input"
                 placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
                 value={supabaseAnonKey}
