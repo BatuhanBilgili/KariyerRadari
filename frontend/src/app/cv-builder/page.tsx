@@ -11,16 +11,20 @@ import { DEFAULT_PROFILE, loadProfile, saveProfile, type Profile } from "@/lib/p
 import type { JobListing } from "@/lib/types";
 
 type Tab = "match" | "cv" | "letter";
-type Target = { title: string; company: string; description: string; url?: string };
+type Target = { title: string; company: string; description: string; url?: string; retrying?: boolean };
 
 const EMPTY_TARGET: Target = { title: "", company: "", description: "" };
 const TAB_NAMES: Record<Tab, string> = { match: "Uyum", cv: "CV", letter: "Ön yazı" };
+
+// scraper/descriptions.py eksik metinleri bu kadar gün yeniden dener
+const RETRY_DAYS = 7;
 
 const toTarget = (job: JobListing): Target => ({
   title: job.title,
   company: job.company ?? "",
   description: job.description ?? "",
   url: safeUrl(job.url),
+  retrying: Date.now() - Date.parse(job.scraped_at) < RETRY_DAYS * 86_400_000,
 });
 
 export default function CvBuilderPage() {
@@ -207,10 +211,12 @@ export default function CvBuilderPage() {
               {jobId && !target.description && (
                 <div className="notice strong" style={{ marginBottom: 10 }}>
                   <p>
-                    Bu ilanın açıklaması otomatik alınamadı.{" "}
+                    {target.retrying
+                      ? "Bu ilanın metni henüz alınamadı, sistem arada yeniden deniyor. Beklemek istemezsen "
+                      : "Bu ilanın metni alınamadı. Kullanmak için "}
                     {target.url ? (
-                      <><a href={target.url} target="_blank" rel="noopener noreferrer">İlanı aç</a>, metnini kopyalayıp buraya yapıştır.</>
-                    ) : "Metnini bulup buraya yapıştır."}
+                      <><a href={target.url} target="_blank" rel="noopener noreferrer">ilanı aç</a>, metnini kopyalayıp buraya yapıştır.</>
+                    ) : "metnini bulup buraya yapıştır."}
                   </p>
                 </div>
               )}

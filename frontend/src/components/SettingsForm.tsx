@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import CvField from "./CvField";
 import TagInput from "./TagInput";
+import { coveredProvinces, PROVINCES, TURKEY } from "@/lib/locations";
 import { DEFAULT_PROFILE, loadProfile, saveProfile, type Profile } from "@/lib/profile";
 import {
   PLATFORM_NAMES, POPULAR_KEYWORDS, TIMEZONES, WORK_TYPE_NAMES,
@@ -19,7 +20,7 @@ const EXPERIENCE_LEVELS = {
   executive: "Üst yönetim",
 };
 const METHODS: Record<NotificationMethod, string> = { telegram: "Telegram", email: "E-posta", both: "İkisi de" };
-const LOCATIONS = ["Türkiye", "İstanbul", "Ankara", "İzmir", "Germany", "United Kingdom"];
+const LOCATIONS = [TURKEY, "İstanbul", "Ankara", "İzmir", "Germany", "United Kingdom"];
 
 // LinkedIn'de her kelime her konum için ayrı aranır. İlk taramada 64 aramanın 27'si engellendi.
 const MANY_SEARCHES = 30;
@@ -128,8 +129,9 @@ export default function SettingsForm() {
   // Okunamayan ayarların üzerine boş değer kaydedilmesin
   if (state === "failed") return <p className="notice error" role="alert" style={{ marginTop: 24 }}>{error}</p>;
 
+  const covered = coveredProvinces(profile.locations);
   const searches = profile.platforms.includes("linkedin")
-    ? profile.search_keywords.length * Math.max(profile.locations.length, 1)
+    ? profile.search_keywords.length * Math.max(profile.locations.length - covered.length, 1)
     : 0;
 
   return (
@@ -147,15 +149,19 @@ export default function SettingsForm() {
           values={profile.search_keywords} suggestions={POPULAR_KEYWORDS} onChange={(v) => set("search_keywords", v)}
         />
         <TagInput
-          id="locations" label="Konumlar" hint="Türkiye yazarsan bütün şehirler dahil olur."
-          values={profile.locations} suggestions={LOCATIONS} onChange={(v) => set("locations", v)}
+          id="locations" label="Konumlar" hint="Türkiye seçersen her yerden, il seçersen yalnızca o ilden ilan gelir. Birden fazla il ekleyebilirsin."
+          values={profile.locations} suggestions={LOCATIONS} options={[TURKEY, ...PROVINCES]} onChange={(v) => set("locations", v)}
         />
+        {covered.length > 0 && (
+          <p className="notice" role="status" style={{ marginTop: 14 }}>
+            Türkiye seçili olduğu için her yerden ilan gelir. Yalnızca {new Intl.ListFormat("tr").format(covered)} istiyorsan
+            Türkiye&apos;yi kaldır.
+          </p>
+        )}
         {searches > MANY_SEARCHES && (
           <p className="notice strong" style={{ marginTop: 14 }}>
             Bu seçimle LinkedIn&apos;de {searches} arama yapılır. LinkedIn bu kadarını engelleyip ilanları eksik gösterebilir.
-            {profile.locations.includes("Türkiye") && profile.locations.length > 1
-              ? " Türkiye zaten bütün şehirleri kapsıyor, diğer şehirleri çıkarabilirsin."
-              : " Birkaç kelime veya konum çıkarmanı öneririz."}
+            {" "}Birkaç kelime veya konum çıkarmanı öneririz.
           </p>
         )}
         <Choices legend="Çalışma şekli" options={WORK_TYPE_NAMES} values={profile.work_types} onChange={(v: WorkType[]) => set("work_types", v)} />

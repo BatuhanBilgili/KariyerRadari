@@ -8,14 +8,24 @@ interface Props {
   hint?: string;
   values: string[];
   suggestions: string[];
+  /** Yazarken önerilen adlar. "aydin" yazılınca listedeki "Aydın" eklenir. */
+  options?: string[];
   onChange: (values: string[]) => void;
 }
 
+/** "Iğdır", "IĞDIR" ve "igdir" aynı olsun */
+const simplify = (text: string) =>
+  text.toLocaleLowerCase("tr").replaceAll("ı", "i").normalize("NFKD").replace(/\p{M}/gu, "");
+
 /** Enter veya virgülle eklenen kelime listesi. */
-export default function TagInput({ id, label, hint, values, suggestions, onChange }: Props) {
+export default function TagInput({ id, label, hint, values, suggestions, options = [], onChange }: Props) {
   const [text, setText] = useState("");
   const add = (value: string) => {
-    const added = value.split(",").map((v) => v.trim()).filter((v) => v && !values.includes(v));
+    const added = value
+      .split(",")
+      .map((v) => v.trim())
+      .map((v) => options.find((o) => simplify(o) === simplify(v)) ?? v)
+      .filter((v) => v && !values.includes(v));
     if (added.length) onChange([...values, ...new Set(added)]);
     setText("");
   };
@@ -41,6 +51,8 @@ export default function TagInput({ id, label, hint, values, suggestions, onChang
         <input
           id={id}
           type="text"
+          list={options.length ? `${id}-options` : undefined}
+          autoComplete="off"
           value={text}
           aria-describedby={hint ? `${id}-hint` : undefined}
           onChange={(e) => setText(e.target.value)}
@@ -53,6 +65,11 @@ export default function TagInput({ id, label, hint, values, suggestions, onChang
           // Yazılıp Enter'a basılmadan kaydedilen kelime kaybolmasın
           onBlur={() => add(text)}
         />
+        {options.length > 0 && (
+          <datalist id={`${id}-options`}>
+            {options.filter((o) => !values.includes(o)).map((o) => <option key={o} value={o} />)}
+          </datalist>
+        )}
         <button type="button" className="button secondary" onClick={() => add(text)}>Ekle</button>
       </div>
       {unused.length > 0 && (

@@ -37,7 +37,8 @@ export default function HomePage() {
                 <p><strong>Neden:</strong> SQL biliyorsun, ama ilan bankacılık deneyimi de istiyor.</p>
               </article>
               <h2>Sana pek uymuyor</h2>
-              <p className="muted">Senior Data Architect, Grafik Tasarımcı</p>
+              <p className="muted">Senior Data Architect: 10 yıl deneyim isteniyor.</p>
+              <p className="muted">Grafik Tasarımcı: Alanın farklı.</p>
             </div>
             <figcaption>Örnek günlük mesaj. İlanlar temsilidir.</figcaption>
           </figure>

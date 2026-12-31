@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { GITHUB_URL } from "@/components/Shell";
 import { getAnonKeyProblem, getSupabaseClient, initSupabaseClient } from "@/lib/supabase";
 
-const GUIDE_URL = `${GITHUB_URL}#readme`;
+const GUIDE_URL = `${GITHUB_URL}/blob/main/KURULUM.md`;
 
 /** Supabase'in İngilizce giriş hatalarını açıklar. */
 function describeLoginError(message: string): string {
