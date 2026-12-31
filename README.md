@@ -1,65 +1,61 @@
 # KariyerRadarı
 
-KariyerRadarı, belirlediğiniz anahtar kelimelere ve kriterlere göre birden fazla platformdan (LinkedIn, Indeed, İTÜ Arı Teknokent, Boğaziçi Kariyer) iş ilanlarını toplayıp, yapay zeka destekli özetlerle size Telegram veya E-posta üzerinden bildirim gönderen akıllı bir iş arama asistanıdır.
+**İş ilanlarını senin yerine her gün takip eden, yenileri sana haber veren ücretsiz bir asistan.**
 
-## Özellikler
+Aradığın pozisyonları ve şehirleri bir kez yazarsın. KariyerRadarı günde bir kez ilan sitelerine bakar, daha önce görmediğin ilanları bulur ve sana Telegram'dan ya da e-postayla gönderir. Beğendiğin ilana başvururken de CV ve ön yazı taslağı hazırlamana yardım eder.
 
-- **Çoklu Platform:** LinkedIn, Indeed, İTÜ Arı Teknokent, Boğaziçi Kariyer.
-- **Kesin Kelime Filtreleme:** Belirlediğiniz arama kelimeleri dışındaki ilanları almaz, alakasız işlerin bildirim olarak gelmesini engeller.
-- **Üniversite İlanları:** İTÜ Arı Teknokent ve Boğaziçi Kariyer gibi sitelerde sadece **son 24 saat** içerisinde yayınlanmış, tamamen yeni ilanları çeker. Dilerseniz sadece kelimelere bağlı kalmadan tüm yeni yayınlanan üniversite ilanlarını görebilirsiniz.
-- **Konum ve Uzaktan Çalışma (Remote):** Şehir bazlı arama yapabilir, Türkiye genelindeki remote ilanları ayrıca filtreleyebilirsiniz. İsterseniz **Global Remote** (Tüm Dünyadan Remote) seçeneğiyle yurtdışındaki remote fırsatlarını da yakalayabilirsiniz.
-- **CV ve Kapak Mektubu Oluşturucu:** Telegram'a gelen iş ilanlarının altındaki linke tıkladığınızda, o ilanın özelliklerine ve gerekliliklerine uygun şekilde otomatik CV / Cover Letter oluşturabileceğiniz bir web sayfasına yönlendirilirsiniz.
+![KariyerRadarı ana sayfası ve örnek günlük mesaj](docs/ana-sayfa.png)
 
-## 🚀 Nasıl Kullanılır? (Bring Your Own Database)
+## Ne işe yarar?
 
-KariyerRadarı tamamen **merkeziyetsiz ve ücretsiz** çalışır. Kendi veritabanınızı bağlayarak veri gizliliğinizi korurken hiçbir sunucu masrafı ödemezsiniz.
+- **Aynı siteleri her gün tek tek gezmezsin.** LinkedIn, Indeed, İTÜ Arı Teknokent ve Boğaziçi Kariyer ilanları tek mesajda gelir.
+- **Yalnızca ilgini çekenler gelir.** Pozisyonu, deneyimi ve uzaktan/hibrit/ofis tercihini sen belirlersin. İstersen bütün Türkiye'ye, istersen yalnızca seçtiğin illere bakılır.
+- **Aynı ilan tekrar tekrar gelmez.** Sana gönderilen ilanlar hatırlanır.
+- **Sana uygun olanlar üstte gelir.** Yapay zeka ilanları CV'nle karşılaştırır, neden uyduğunu ve CV'nde neyin görünmediğini yazar (isteğe bağlı).
+- **Başvuruya hazırlanırsın.** İlana göre CV ve ön yazı taslağı oluşturur (isteğe bağlı).
 
-### 1. Siteye Giriş ve Veritabanı Bağlantısı
-KariyerRadarı tek bir merkezden yayınlanır, kurulum (frontend) ile uğraşmazsınız.
-1. Yayınlanan siteye (örn: `kariyerradari.com` veya Vercel/Netlify linkinize) girin.
-2. Sizi karşılayan **Kurulum (Setup)** ekranına kendi Supabase URL'inizi ve Anon Key'inizi girin (Şifreleriniz sadece sizin tarayıcınızda kalır).
-3. Supabase'de **SQL Editor**'de `supabase/migrations/001_initial_schema.sql` dosyasını çalıştırın. Ardından **Authentication > Users > Add user** ile kendinize bir hesap oluşturun ve **Allow new users to sign up** seçeneğini kapatın.
-4. Kurulum ekranından bu hesapla giriş yapın. E-posta, CV ve API anahtarınızı yalnızca bu hesap görebilir.
-5. Artık **Dashboard** tamamen sizin veritabanınız üzerinden çalışır! Ayarlarınızı, arama kelimelerinizi ve çalışma tiplerinizi buradan kaydedebilirsiniz.
+## Nasıl çalışır?
 
-### 2. Arka Plan Otomasyonu (Scraper) İçin GitHub Fork
-İlanları tarayan sistemin her gün otomatik çalışması için:
-1. Bu repoyu kendi GitHub hesabınıza **Fork** edin.
-2. Fork'ladığınız reponun **Settings > Secrets and variables > Actions** sayfasına gidin.
-3. Aşağıdaki değişkenleri `New repository secret` olarak ekleyin:
-   - `SUPABASE_URL`: Supabase projenizin URL adresi.
-   - `SUPABASE_SERVICE_ROLE_KEY`: Supabase service_role key'i (ASLA ARAYÜZE GİRMEYİN).
-   - `TELEGRAM_BOT_TOKEN`: Bildirim gönderecek botun token'ı (BotFather).
-   - `GEMINI_API_KEY`: İlanların AI özelliklerini özetlemesi için Gemini API anahtarı (Opsiyonel).
-4. Repo ana sayfasındaki **Actions** sekmesine tıklayıp "Enable workflows" diyerek otomatik görevleri aktif hale getirin.
+1. **Sen** sitede ne aradığını yazarsın.
+2. **KariyerRadarı** her gün ilanlara bakar ve yenilerini ayırır.
+3. **Telegram'ına veya e-postana** yeni ilanların listesi gelir.
+4. **İlgini çeken ilanda** bağlantıya basar, başvurur ya da taslak hazırlarsın.
 
-Görev her saat çalışır ve Dashboard'da seçtiğiniz bildirim saatinden sonraki ilk çalışmada bildirim gönderir. GitHub görevleri geciktirebildiği için bildirim seçtiğiniz saatten sonra gelebilir. **Run workflow** ile elle başlatırsanız saat beklenmez.
+![Gelen ilanların listesi, örnek verilerle](docs/ilanlar.png)
 
-### Eski Kurulumu Güncelleme
-Veritabanınızı daha önce kurduysanız `supabase/migrations/002_secure_users_and_schedule.sql` dosyasını SQL Editor'de çalıştırın; eski kaydınızı hesabınıza bağlama adımı dosyanın sonundadır. Netlify/Vercel'de `NEXT_PUBLIC_SUPABASE_URL` ve `NEXT_PUBLIC_SUPABASE_ANON_KEY` tanımlıysa silin: yayındaki sitede artık kullanılmazlar.
+## Kullanmaya başla
 
-*Dashboard Ayar Görünümü:*
-![Dashboard Ayarları](dashboard_settings_1783941561840.png)
+Herkes kendi kopyasını kurar; böylece ayarların ve CV'n sana ait hesaplarda durur. Kod yazman gerekmez ve kullanılan servislerin ücretsiz planları yeterlidir.
 
-*Dashboard İlan Listesi:*
-![Dashboard İlanlar](dashboard_jobs_1783941578637.png)
+👉 **[Adım adım kurulum rehberi](KURULUM.md)**
 
-## Geliştiriciler İçin Lokal Kurulum
-Sistemi kod düzeyinde geliştirmek isterseniz:
+### Yapay zekandan yardım al
 
-### Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
+ChatGPT, Claude, Gemini gibi bir asistana şu mesajı yapıştırabilirsin:
 
-### Backend (Scraper)
-```bash
-cd scraper
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python main.py
-python -m unittest discover tests
-```
+> KariyerRadarı'nı kurmak istiyorum. Önce şu iki dosyayı oku:
+> https://github.com/BatuhanBilgili/KariyerRadari/blob/main/AGENTS.md
+> https://github.com/BatuhanBilgili/KariyerRadari/blob/main/KURULUM.md
+> Bana her seferinde tek bir adım anlat, bitirdiğimi söyleyince sonrakine geç. Şifre ve anahtarlarımı senden isteme, bana nereye yapıştıracağımı söyle.
+
+## Bilgilerin nerede durur?
+
+- Ayarların ve CV'n, **senin açtığın** veritabanında ve kullandığın tarayıcıda saklanır. Siteyi yayınlayan kişi bunları göremez.
+- Yapay zeka özelliğini kullanırsan ilanlar ve CV'n Google Gemini'ye gönderilir. Ücretsiz planda Google bu verileri ürünlerini geliştirmek için kullanabilir ve çalışanları okuyabilir. İstemiyorsan bu özelliği hiç açma; ilan bildirimleri onsuz da çalışır.
+- Ortak bilgisayarda kullandıysan işin bitince Kurulum sayfasından çıkış yap ve tarayıcıdaki site verilerini sil.
+
+## Bilmen gerekenler
+
+- **Hiçbir ilanı kaçırmayacağın garanti değildir.** İlan siteleri bazen istekleri sınırlar. Eksik kalan bir site olursa mesajda belirtilir.
+- **Bildirim tam saatinde gelmeyebilir.** Ücretsiz çalıştığı servis işleri geciktirebilir.
+- **Uygunluk sıralaması bir tahmindir.** "Sana pek uymuyor" altındaki ilanlara da göz at, aralarında sana uyan çıkabilir.
+- **Her ilanın metni alınamayabilir.** O zaman ilanı açıp metnini CV sayfasına kendin yapıştırırsın.
+- **Yapay zeka hata yapabilir.** CV taslağında sana ait olmayan bir beceri ya da deneyim yazabilir. Göndermeden önce baştan sona oku, doğru olmayanı çıkar.
+- **Sitelerin kurallarına uymak senin sorumluluğunda.** LinkedIn gibi bazı siteler, kullanım koşullarında otomatik veri toplamaya izin vermez. Projeyi yalnızca kendi iş araman için, az sayıda aramayla kullan; ilanları toplu halde paylaşma veya satma. Bir siteyi istemiyorsan ayarlardan kapatabilirsin.
+- KariyerRadarı bu sitelerle bağlantılı değildir ve senin adına başvuru yapmaz.
+
+## Katkıda bulun
+
+Bir sorun bulduysan veya fikrin varsa [buradan yazabilirsin](https://github.com/BatuhanBilgili/KariyerRadari/issues). Kodla ilgilenenler için teknik notlar [AGENTS.md](AGENTS.md) dosyasında.
+
+[MIT lisansı](LICENSE) ile paylaşılmıştır.

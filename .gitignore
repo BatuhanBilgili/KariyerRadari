@@ -1,5 +1,8 @@
 # Ignore markdown files as requested
 *.md
+!/README.md
+!/KURULUM.md
+!/AGENTS.md
 
 # Node/Next.js
 frontend/node_modules/
