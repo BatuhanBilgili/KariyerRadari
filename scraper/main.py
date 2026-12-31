@@ -7,7 +7,7 @@ Akış:
 2. Bildirim saati gelmiş her kullanıcı için:
    a. Seçili platformları tara, filtreleri uygula
    b. Daha önce gönderilmemiş ilanları bul
-   c. Açıklama ve (varsa) Gemini özeti ekle
+   c. Açıklamaları çek, (anahtar varsa) hepsini tek Gemini isteğinde CV ile karşılaştır
    d. Telegram/E-posta ile gönder, yalnızca ulaşan ilanları "gönderildi" say
 3. Taranamayan platform veya gönderilemeyen bildirim varsa hata koduyla çık;
    böylece GitHub Actions çalışmayı başarısız gösterir
@@ -49,9 +49,10 @@ from scrapers.itu_scraper import scrape_itu
 from scrapers.bogazici_scraper import scrape_bogazici
 from scrapers.common import matches_keywords, normalize
 from dedup import KnownJobs
-from ai.summarizer import batch_summarize_jobs
+from ai.report import rate_jobs
 from notifiers.telegram_notifier import send_telegram_message, format_job_messages
 from notifiers.email_notifier import send_email_notification, format_email_html
+from notifiers.report import headline
 
 
 # Platform → scraper fonksiyonu eşleştirmesi
@@ -343,16 +344,26 @@ def process_user(client, user: dict) -> bool:
         job for jobs in new_jobs_by_platform.values() for job in jobs
     ]
 
+    ratings: dict[str, dict] = {}
+    notes: list[str] = []
     if all_new_jobs:
         fetch_linkedin_descriptions(all_new_jobs)
 
-        # AI özetleri oluştur (Opsiyonel)
-        gemini_api_key = user.get("gemini_api_key")
-        if gemini_api_key or os.environ.get("GEMINI_API_KEY"):
-            logger.info(f"  🤖 {len(all_new_jobs)} ilan için AI özeti oluşturuluyor...")
-            batch_summarize_jobs(all_new_jobs, api_key=gemini_api_key)
+        # İlanları CV'ye göre değerlendir (opsiyonel)
+        gemini_api_key = user.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
+        if gemini_api_key:
+            try:
+                ratings = rate_jobs(all_new_jobs, user.get("old_cv_text"), gemini_api_key)
+            except Exception as e:
+                logger.error(f"  ❌ Yapay zeka değerlendirmesi yapılamadı: {e}")
+                notes.append(
+                    "Yapay zeka değerlendirmesi bugün yapılamadı, ilanlar sıralanmadan listelendi."
+                )
         else:
-            logger.info(f"  🤖 Gemini API Key bulunamadı, AI özeti adımı atlanıyor.")
+            logger.info("  🤖 Gemini API Key bulunamadı, değerlendirme adımı atlanıyor.")
+        for job in all_new_jobs:
+            if summary := ratings.get(job["id"], {}).get("summary"):
+                job["ai_summary"] = summary
 
         # Sonradan eklenen açıklama ve özetleri kaydet (CV Builder buradan okur)
         for job in all_new_jobs:
@@ -360,10 +371,12 @@ def process_user(client, user: dict) -> bool:
                 upsert_job_listing(client, job)
 
     # Website/Dashboard URL'sini al ve ilanlara ekle
-    website_url = os.environ.get("WEBSITE_URL", "https://kariyerradari.netlify.app/")
+    # GitHub Actions tanımlanmamış secret'ı boş metin olarak verir
+    website_url = os.environ.get("WEBSITE_URL") or "https://kariyerradari.netlify.app/"
     for platform_name in new_jobs_by_platform:
         for job in new_jobs_by_platform[platform_name]:
             job['cv_builder_url'] = f"{website_url.rstrip('/')}/cv-builder/?jobId={job['id']}"
+            job["rating"] = ratings.get(job["id"])
 
     # Bildirim gönder; yalnızca ulaşan ilanları "gönderildi" olarak kaydet
     delivered_any = False
@@ -377,7 +390,7 @@ def process_user(client, user: dict) -> bool:
         send = _send_telegram if channel == "telegram" else _send_email
         target = telegram_id if channel == "telegram" else email
         for success, job_ids in send(
-            target, channel_jobs, no_results_platforms, failed_platforms + partial_platforms
+            target, channel_jobs, no_results_platforms, failed_platforms + partial_platforms, notes
         ):
             delivered_any = delivered_any or success
             delivered_all = delivered_all and success
@@ -397,9 +410,12 @@ def _send_telegram(
     jobs_by_platform: dict[str, list[dict]],
     no_results_platforms: list[str],
     failed_platforms: list[str],
+    notes: list[str],
 ):
     """Mesajları sırayla gönderir; her biri için (başarılı mı, ilan id'leri) üretir."""
-    messages = format_job_messages(jobs_by_platform, no_results_platforms, failed_platforms)
+    messages = format_job_messages(
+        jobs_by_platform, no_results_platforms, failed_platforms, notes
+    )
     for i, (message, job_ids) in enumerate(messages, 1):
         success = send_telegram_message(chat_id=chat_id, message=message)
         if success:
@@ -414,18 +430,16 @@ def _send_email(
     jobs_by_platform: dict[str, list[dict]],
     no_results_platforms: list[str],
     failed_platforms: list[str],
+    notes: list[str],
 ):
     """Tek e-posta gönderir; (başarılı mı, ilan id'leri) üretir."""
     job_ids = [job["id"] for jobs in jobs_by_platform.values() for job in jobs]
-    subject = (
-        f"KariyerRadarı — {len(job_ids)} Yeni İş İlanı"
-        if job_ids
-        else "KariyerRadarı — Günlük Rapor"
-    )
     success = send_email_notification(
         to_email=to_email,
-        subject=subject,
-        html_body=format_email_html(jobs_by_platform, no_results_platforms, failed_platforms),
+        subject=f"KariyerRadarı: {headline(jobs_by_platform)}",
+        html_body=format_email_html(
+            jobs_by_platform, no_results_platforms, failed_platforms, notes
+        ),
     )
     if success:
         logger.info("  📧 E-posta bildirimi gönderildi")

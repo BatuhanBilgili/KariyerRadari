@@ -1,5 +1,5 @@
 """
-TalentRadar — Telegram Notifier
+KariyerRadarı — Telegram Notifier
 Telegram Bot API ile kullanıcılara iş ilanı bildirimi gönderir.
 """
 
@@ -10,6 +10,15 @@ from html import escape
 from typing import Optional
 
 import requests
+
+from notifiers.report import (
+    get_rating,
+    group_jobs,
+    headline,
+    job_details,
+    job_reason,
+    status_lines,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,18 +84,11 @@ def send_telegram_message(
     return False
 
 
-WORK_TYPE_LABELS = {
-    "remote": "Remote",
-    "hybrid": "Hybrid",
-    "onsite": "Onsite",
-    "unknown": "Belirtilmemiş",
-}
-
-
 def format_job_messages(
     jobs_by_platform: dict[str, list[dict]],
     no_results_platforms: list[str],
     failed_platforms: list[str],
+    notes: list[str] = (),
 ) -> list[tuple[str, list[str]]]:
     """
     İş ilanlarını Telegram mesajlarına dönüştürür.
@@ -95,24 +97,17 @@ def format_job_messages(
         (mesaj, mesajdaki ilanların id'leri) listesi. İlanlar mesajların ortasından
         bölünmez; böylece bir mesaj gitmezse hangi ilanların gitmediği bilinir.
     """
-    blocks: list[tuple[str, str | None]] = [
-        ("<b>KariyerRadarı — Yeni İş İlanları</b>\n", None)
-    ]
-    for platform_name, jobs in jobs_by_platform.items():
-        blocks.extend((_format_job(platform_name, job), job["id"]) for job in jobs)
+    blocks: list[tuple[str, str | None]] = [(f"<b>{headline(jobs_by_platform)}</b>", None)]
+    for fit, heading, members in group_jobs(jobs_by_platform):
+        # Grup başlığı, mesaj sonunda tek başına kalmasın diye ilk ilana eklenir
+        prefix = f"\n<b><u>{heading}</u></b>\n"
+        for platform_name, job in members:
+            text = _format_short(job) if fit == "low" else _format_job(platform_name, job)
+            blocks.append((prefix + text, job["id"]))
+            prefix = ""
 
-    for platform in no_results_platforms:
-        blocks.append(
-            (f"<b>{escape(platform)}</b> platformunda bugün yeni ilan bulunmamaktadır.", None)
-        )
-    for platform in failed_platforms:
-        blocks.append(
-            (f"⚠️ <b>{escape(platform)}</b> bugün tam taranamadı, ilanlar eksik olabilir.", None)
-        )
-
-    total = sum(len(jobs) for jobs in jobs_by_platform.values())
-    if total:
-        blocks.append((f"\nBugün toplam <b>{total}</b> yeni ilan bulundu.", None))
+    for line in status_lines(no_results_platforms, failed_platforms, notes):
+        blocks.append((f"\n<i>{escape(line)}</i>", None))
 
     messages: list[tuple[str, list[str]]] = []
     text, job_ids = "", []
@@ -127,34 +122,31 @@ def format_job_messages(
     return messages
 
 
+def _title(job: dict) -> str:
+    return escape((job.get("title") or "Bilinmiyor")[:200])
+
+
+def _format_short(job: dict) -> str:
+    title = f'<a href="{escape(job["url"])}">{_title(job)}</a>' if job.get("url") else _title(job)
+    company = f", {escape(job['company'][:100])}" if job.get("company") else ""
+    return f"• {title}{company}"
+
+
 def _format_job(platform_name: str, job: dict) -> str:
     """Tek bir ilanı biçimlendirir. İlandan gelen metinler HTML için kaçırılır."""
-    title = escape((job.get("title") or "Bilinmiyor")[:200])
-    company = f" @ {escape(job['company'][:100])}" if job.get("company") else ""
-    work_type = WORK_TYPE_LABELS.get(job.get("work_type", "unknown"), "Bilinmiyor")
-    lines = [
-        f"<b>Platform:</b> {escape(platform_name)}",
-        f"<b>Pozisyon:</b> {title}{company}",
-        f"<b>Tür:</b> {work_type}",
-    ]
-
-    if job.get("location"):
-        lines.append(f"<b>Şehir:</b> {escape(job['location'][:100])}")
-    if job.get("url"):
-        lines.append(f'<a href="{escape(job["url"])}">İlan İçin Tıklayınız</a>')
-
-    if job.get("cv_builder_url"):
-        cv_url = escape(job["cv_builder_url"])
-        if "localhost" in cv_url:
-            lines.append(
-                f"<b>CV/Kapak Mektubu:</b> <code>{cv_url}</code>\n"
-                "<i>(Linki kopyalayıp tarayıcınızda açın)</i>"
-            )
-        else:
-            lines.append(f'<a href="{cv_url}">Bu İlan İçin CV/Kapak Mektubu Oluştur</a>')
-
+    lines = [f"<b>{_title(job)}</b>", escape(job_details(platform_name, job))]
     if job.get("ai_summary"):
-        lines.append(f"\n<b>AI Özet:</b> {escape(job['ai_summary'][:1500])}")
+        lines.append(escape(job["ai_summary"][:900]))
+    if reason := job_reason(job):
+        lines.append(f"<b>Neden:</b> {escape(reason[:400])}")
+    if gap := get_rating(job).get("gap"):
+        lines.append(f"<b>CV'nde yok:</b> {escape(gap[:200])}")
 
-    lines.append("\n━━━━━━━━━━━━━━━━\n")
-    return "\n".join(lines)
+    links = []
+    if job.get("url"):
+        links.append(f'<a href="{escape(job["url"])}">İlanı aç</a>')
+    if job.get("cv_builder_url"):
+        links.append(f'<a href="{escape(job["cv_builder_url"])}">CV hazırla</a>')
+    if links:
+        lines.append("  |  ".join(links))
+    return "\n".join(lines) + "\n"

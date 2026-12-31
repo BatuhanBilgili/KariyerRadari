@@ -29,13 +29,16 @@ class ProcessUserTest(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
 
-    def run_user(self, jobs, user=None, telegram=True, email=True, sent=None, known=(), indeed=()):
+    def run_user(
+        self, jobs, user=None, telegram=True, email=True, sent=None, known=(), indeed=(),
+        website="https://site",
+    ):
         client = MagicMock()
         client.table().select().eq().in_().execute.return_value.data = []
         scrape = {"side_effect": jobs} if isinstance(jobs, Exception) or callable(jobs) else {"return_value": jobs}
         telegram = {"side_effect": telegram} if isinstance(telegram, list) else {"return_value": telegram}
         with (
-            patch.dict("os.environ", {"GEMINI_API_KEY": "", "WEBSITE_URL": "https://site"}),
+            patch.dict("os.environ", {"GEMINI_API_KEY": "", "WEBSITE_URL": website}),
             patch.object(main, "scrape_linkedin", **scrape),
             patch.object(main, "fetch_linkedin_descriptions"),
             patch.object(main, "scrape_indeed", return_value=list(indeed)),
@@ -64,9 +67,11 @@ class ProcessUserTest(unittest.TestCase):
         self.assertFalse(self.marked)
 
     def test_only_jobs_in_delivered_messages_are_recorded(self):
-        jobs = [make_job(str(i), title=f"Engineer {i}", ai_summary="x" * 1500) for i in range(4)]
+        jobs = [make_job(str(i), title=f"Engineer {i}", ai_summary="x" * 900) for i in range(5)]
         self.assertFalse(self.run_user(jobs, telegram=[True, False]))
-        self.assertEqual(self.recorded, [("0", "telegram"), ("1", "telegram")])
+        delivered = [i for i, _ in self.recorded]
+        self.assertTrue(0 < len(delivered) < 5)
+        self.assertEqual(delivered, [str(i) for i in range(len(delivered))])
 
     def test_channels_are_tracked_separately(self):
         user = make_user(notification_method="both")
@@ -102,6 +107,13 @@ class ProcessUserTest(unittest.TestCase):
     def test_rescraped_job_is_updated_in_place(self):
         self.run_user([make_job()], known=[make_job()], sent={"telegram": {"1"}, "email": set()})
         self.assertEqual((self.stored, self.recorded), ({"li-1"}, []))
+
+    def test_unset_website_secret_uses_the_shared_site(self):
+        self.run_user([make_job()], website="")
+        self.assertIn(
+            "https://kariyerradari.netlify.app/cv-builder/?jobId=1",
+            self.telegram.call_args.kwargs["message"],
+        )
 
     def test_scrape_failure_is_reported(self):
         self.assertFalse(self.run_user(RuntimeError("429")))
@@ -146,6 +158,23 @@ class FormattingTest(unittest.TestCase):
         [(message, _)] = format_job_messages({"LinkedIn": [job]}, [], [])
         self.assertIn("C++ &lt;Senior&gt; &amp; R&amp;D", message)
         self.assertIn("&lt;Senior&gt;", format_email_html({"LinkedIn": [job]}, [], []))
+
+    def test_jobs_are_ordered_by_fit(self):
+        def rated(job_id, fit, **extra):
+            rating = {"fit": fit, "reason": "Neden", "gap": "", "title_only": False, **extra}
+            return make_job(job_id, title=f"İş {job_id}", rating=rating)
+
+        jobs = {"LinkedIn": [rated("1", "low"), rated("2", "high", title_only=True)],
+                "Indeed": [rated("3", "medium")]}
+        [(message, ids)] = format_job_messages(jobs, ["Boğaziçi"], ["LinkedIn"], ["Not <1>"])
+        self.assertEqual(ids, ["2", "3", "1"])
+        self.assertIn("3 yeni ilan, 1 tanesi sana uygun", message)
+        self.assertEqual(message.count("Neden:"), 2)
+        self.assertEqual(message.count("yalnızca başlığa bakıldı"), 1)
+        self.assertIn("Not &lt;1&gt;", message)
+        email = format_email_html(jobs, ["Boğaziçi"], ["LinkedIn"], ["Not <1>"])
+        self.assertLess(email.index("İş 2"), email.index("İş 3"))
+        self.assertIn("Not &lt;1&gt;", email)
 
     def test_messages_fit_the_limit_and_keep_every_job(self):
         jobs = [make_job(str(i), ai_summary="x" * 900) for i in range(20)]
