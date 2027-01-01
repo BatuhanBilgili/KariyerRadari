@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # İlan sayfasında metnin bulunduğu yer
 PAGE_SELECTORS = {"itu": ".job-detail", "bogazici": ".jd-text"}
 
-# Eksik metinler saatlik çalışmalarda azar azar tamamlanır
+# Eksik metinler tarama yapılmayan çalışmalarda azar azar tamamlanır
 RETRY_DAYS = 7
 RETRY_LIMIT = 10
 

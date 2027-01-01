@@ -112,7 +112,7 @@ Kendi kopyanda **Settings > Secrets and variables > Actions** sayfasını aç. H
 
 ## Adım 9: Bildirim zamanında gelsin (isteğe bağlı)
 
-GitHub'ın zamanlayıcısı saatlerce gecikebiliyor. Bu adımla taramayı, seçtiğin saatte senin veritabanın başlatır. Atlarsan bildirimler yine gelir, yalnızca geç gelebilir.
+Bu adımla taramayı, seçtiğin saatte senin veritabanın başlatır. Atlarsan GitHub günde yalnızca iki kez, 09:47 ve 19:47'de (Türkiye saati) bakar ve saatlerce gecikebilir. Bildirimin o saatlerden sonra gelir. 09:00 dışında bir saat seçtiysen bu adımı atlama.
 
 1. GitHub'da [yeni anahtar sayfasını](https://github.com/settings/personal-access-tokens/new) aç ve şunları seç:
    - **Token name:** `KariyerRadari`

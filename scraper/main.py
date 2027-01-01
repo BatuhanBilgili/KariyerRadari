@@ -1,6 +1,6 @@
 """
 KariyerRadarı — Ana Scraper Orchestrator
-GitHub Actions cron ile saat başı çalışır.
+Bildirim saatinde Supabase başlatır; GitHub Actions cron'u günde iki kez yedek olarak çalışır.
 
 Akış:
 1. Supabase'den tüm kullanıcıları çek
@@ -123,7 +123,7 @@ def main():
             )
             continue
 
-    # Az önce tarama yapıldıysa LinkedIn büyük ihtimalle engelliyordur, sonraki saat denenir
+    # Az önce tarama yapıldıysa LinkedIn büyük ihtimalle engelliyordur, sonraki çalışmada denenir
     if not scanned:
         try:
             retry_missing_descriptions(client)

@@ -2,9 +2,10 @@ name: Scrape Jobs & Send Notifications
 
 on:
   schedule:
-    # Her saat çalışır; bildirim saati gelmemiş kullanıcılar taranmadan atlanır.
-    # Saat başları yoğun olduğu için 17. dakika seçildi.
-    - cron: '17 * * * *'
+    # Yedek: taramayı asıl olarak bildirim saatinde Supabase başlatır (migrations/003).
+    # Günde iki kez (UTC; Türkiye saatiyle 09:47 ve 19:47) bakılır, o günün bildirimi
+    # gönderilmişse tarama yapılmaz.
+    - cron: '47 6,16 * * *'
 
   # Elle veya bildirim saatinde Supabase'den başlatma (supabase/migrations/003)
   workflow_dispatch:

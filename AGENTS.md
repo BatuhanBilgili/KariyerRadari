@@ -35,7 +35,7 @@ Kaynağın [KURULUM.md](KURULUM.md). Oradaki sırayı izle.
 | `scraper/main.py` | Akış: kullanıcı > tarama > filtre > tekrar kontrolü > CV ile karşılaştırma > bildirim |
 | `scraper/scrapers/` | Her ilan sitesi için bir dosya |
 | `scraper/scrapers/locations.py` | Hangi konumlar aranır, hangi ilan seçilen ile uyar. İl listesi `frontend/src/lib/locations.ts` içinde de var |
-| `scraper/descriptions.py` | İlan metinlerini ilan sayfasından alır, alınamayanları saatlik çalışmalarda yeniden dener |
+| `scraper/descriptions.py` | İlan metinlerini ilan sayfasından alır, alınamayanları tarama yapılmayan (yedek) çalışmalarda yeniden dener |
 | `scraper/ai/report.py` | İlanları CV ile karşılaştırır. Alanı ve istenen deneyimi model çıkarır, uygunluğa `decide_fit` karar verir |
 | `scraper/notifiers/` | Telegram ve e-posta |
 | `scraper/ai/gemini.py` | Gemini istemcisi. Model adı `frontend/src/lib/gemini.ts` içinde de var, birlikte değiştir |
