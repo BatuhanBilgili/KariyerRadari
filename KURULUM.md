@@ -151,8 +151,8 @@ Tarama bu saatte başlar, mesaj tarama bitince gelir. Bu, arama sayına göre 15
 
 ## Güncelleme
 
-GitHub'daki kopyanda **Sync fork > Update branch**'e bas.
+Projeyi daha önce kurduysan yenilikler kopyana kendiliğinden gelmez:
 
-Adım 9 sonradan eklendi; istersen kopyanı güncelledikten sonra yapabilirsin.
-
-Veritabanını 31 Aralık 2026'dan önce kurduysan bir kez [002 numaralı dosyayı](supabase/migrations/002_secure_users_and_schedule.sql) SQL Editor'de çalıştır. Eski kaydını hesabına bağlama adımı dosyanın sonunda.
+1. GitHub'daki kopyanda **Sync fork > Update branch**'e bas.
+2. Veritabanını 31 Aralık 2026'dan önce kurduysan bir kez [002 numaralı dosyayı](supabase/migrations/002_secure_users_and_schedule.sql) SQL Editor'de çalıştır. Eski kaydını hesabına bağlama adımı dosyanın sonunda.
+3. Yapmadıysan [Adım 9](#adım-9-bildirim-zamanında-gelsin-isteğe-bağlı)'u da yap. GitHub artık saatte bir değil, günde yalnızca iki kez bakıyor; bu adımı atlarsan bildirimin eskisinden geç gelebilir.
