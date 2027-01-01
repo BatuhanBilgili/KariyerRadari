@@ -6,8 +6,13 @@ on:
     # Saat başları yoğun olduğu için 17. dakika seçildi.
     - cron: '17 * * * *'
 
-  # Manuel tetikleme (test için)
+  # Elle veya bildirim saatinde Supabase'den başlatma (supabase/migrations/003)
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Bildirim saatini beklemeden tara'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -45,5 +50,5 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           WEBSITE_URL: ${{ secrets.WEBSITE_URL }}
-          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+          FORCE_RUN: ${{ inputs.force == true }}
         run: python main.py

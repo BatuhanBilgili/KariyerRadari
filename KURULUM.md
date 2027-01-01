@@ -19,6 +19,7 @@ Kurulum sırasında birkaç değer alacaksın. Bir not defterine şu listeyi aç
 | Telegram bot token | Adım 3 | Yalnızca GitHub |
 | Telegram Chat ID | Adım 3 | Yalnızca site |
 | Gemini anahtarı (isteğe bağlı) | Adım 4 | Site; istersen GitHub |
+| GitHub anahtarı (isteğe bağlı) | Adım 9 | Yalnızca Supabase Vault |
 
 > **Önemli:** Secret anahtar, bot token ve şifreler parola gibidir. Kimseyle paylaşma; arkadaşına, yapay zekaya veya bir ekran görüntüsüne koyma. Kurulum bitince not defterindeki listeyi sil.
 
@@ -109,6 +110,30 @@ Kendi kopyanda **Settings > Secrets and variables > Actions** sayfasını aç. H
 
 **Tamam mı?** Çalışma yeşil oldu ve Telegram'a mesaj geldi. Bundan sonra her gün, seçtiğin saatten sonra kendiliğinden çalışır.
 
+## Adım 9: Bildirim zamanında gelsin (isteğe bağlı)
+
+GitHub'ın zamanlayıcısı saatlerce gecikebiliyor. Bu adımla taramayı, seçtiğin saatte senin veritabanın başlatır. Atlarsan bildirimler yine gelir, yalnızca geç gelebilir.
+
+1. GitHub'da [yeni anahtar sayfasını](https://github.com/settings/personal-access-tokens/new) aç ve şunları seç:
+   - **Token name:** `KariyerRadari`
+   - **Expiration:** en fazla 1 yıl. Süresi dolunca yenisini oluşturman gerekir, takvimine not al.
+   - **Repository access:** **Only select repositories**, ardından yalnızca `KariyerRadari`
+   - **Permissions:** **Actions** ekle, **Read and write** yap. Başka izin verme.
+2. **Generate token**'a bas ve anahtarı kopyala. GitHub onu bir daha göstermez.
+3. Supabase'de **Integrations > Vault > Secrets** sayfasını aç. **Add new secret** ile şu iki kaydı ekle:
+
+   | Ad | Değer |
+   |---|---|
+   | `github_repo` | `senin-kullanıcı-adın/KariyerRadari` |
+   | `github_token` | Kopyaladığın anahtar |
+
+4. [Bu dosyanın](supabase/migrations/003_start_on_time.sql) tamamını **SQL Editor**'de çalıştır.
+5. Denemek için SQL Editor'de şunu çalıştır: `SELECT private.start_scan();`
+
+**Tamam mı?** Bir dakika içinde GitHub'daki **Actions** sayfasında yeni bir çalışma görünüyor. Bugünkü bildirimin zaten geldiyse yeniden mesaj atmaz, bu normal.
+
+Tarama bu saatte başlar, mesaj tarama bitince gelir. Bu, arama sayına göre 15-20 dakika sürebilir.
+
 ## Sorun giderme
 
 | Belirti | Ne yapmalı |
@@ -116,6 +141,7 @@ Kendi kopyanda **Settings > Secrets and variables > Actions** sayfasını aç. H
 | Telegram'a hiç mesaj gelmiyor | Botuna `/start` yazdığını, Chat ID'yi ve `TELEGRAM_BOT_TOKEN`'ı kontrol et. |
 | Çalışma günlüğünde "Hiç kullanıcı bulunamadı" | Adım 7'de kaydetmemişsin ya da giriş yapmadan kaydetmişsin. |
 | Çalışma kırmızı | Çalışmayı açıp **Run scraper** adımındaki son satırlara bak. Bir ilan sitesi o gün açılmamış olabilir; mesajın yine de gelmiş olabilir. |
+| Bildirim saatlerce geç geliyor | Adım 9'u yap. Yaptıysan GitHub anahtarının süresi dolmuş olabilir: yenisini oluşturup Vault'taki `github_token` kaydını güncelle. |
 | Mesajda "tam taranamadı" yazıyor | Site istekleri sınırlamış. Sık oluyorsa kelime veya il sayısını azalt. |
 | Seçtiğim ilden az ilan geliyor | Küçük illerde her gün yeni ilan çıkmayabilir. Pozisyonun başka adlarını veya yakın illeri de ekle. |
 | CV sayfasında ilan metni boş | Metin alınamamış. İlk 7 gün kendiliğinden yeniden denenir; beklemek istemezsen ilanı açıp metnini yapıştır. |
@@ -126,5 +152,7 @@ Kendi kopyanda **Settings > Secrets and variables > Actions** sayfasını aç. H
 ## Güncelleme
 
 GitHub'daki kopyanda **Sync fork > Update branch**'e bas.
+
+Adım 9 sonradan eklendi; istersen kopyanı güncelledikten sonra yapabilirsin.
 
 Veritabanını 31 Aralık 2026'dan önce kurduysan bir kez [002 numaralı dosyayı](supabase/migrations/002_secure_users_and_schedule.sql) SQL Editor'de çalıştır. Eski kaydını hesabına bağlama adımı dosyanın sonunda.

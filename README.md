@@ -47,7 +47,7 @@ ChatGPT, Claude, Gemini gibi bir asistana şu mesajı yapıştırabilirsin:
 ## Bilmen gerekenler
 
 - **Hiçbir ilanı kaçırmayacağın garanti değildir.** İlan siteleri bazen istekleri sınırlar. Eksik kalan bir site olursa mesajda belirtilir.
-- **Bildirim tam saatinde gelmeyebilir.** Ücretsiz çalıştığı servis işleri geciktirebilir.
+- **Bildirim tam saatinde gelmeyebilir.** Ücretsiz çalıştığı servis işleri geciktirebilir. Kurulum rehberindeki [Adım 9](KURULUM.md#adım-9-bildirim-zamanında-gelsin-isteğe-bağlı) bunu büyük ölçüde çözer.
 - **Uygunluk sıralaması bir tahmindir.** "Sana pek uymuyor" altındaki ilanlara da göz at, aralarında sana uyan çıkabilir.
 - **Her ilanın metni alınamayabilir.** O zaman ilanı açıp metnini CV sayfasına kendin yapıştırırsın.
 - **Yapay zeka hata yapabilir.** CV taslağında sana ait olmayan bir beceri ya da deneyim yazabilir. Göndermeden önce baştan sona oku, doğru olmayanı çıkar.

@@ -21,6 +21,7 @@ Kaynağın [KURULUM.md](KURULUM.md). Oradaki sırayı izle.
 | Supabase > Table Editor > `users` | Tek satır; `id`, Authentication > Users'daki hesabın kimliğiyle aynı |
 | GitHub > Settings > Secrets | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_BOT_TOKEN` |
 | GitHub > Actions | Workflow etkin, son çalışmanın **Run scraper** adımı hatasız |
+| Zamanında başlatma (Adım 9): `SELECT status_code, error_msg, created FROM net._http_response ORDER BY created DESC LIMIT 5;` | 200 veya 204. 401: anahtar geçersiz veya süresi dolmuş. 403: **Actions** izni eksik. 404: `github_repo` yanlış veya anahtar bu depoyu kapsamıyor. 422: GitHub'daki kopya güncel değil. Kayıtlar yaklaşık 6 saat tutulur |
 
 ## CV ve ön yazı hazırlamaya yardım ediyorsan
 
@@ -39,7 +40,7 @@ Kaynağın [KURULUM.md](KURULUM.md). Oradaki sırayı izle.
 | `scraper/notifiers/` | Telegram ve e-posta |
 | `scraper/ai/gemini.py` | Gemini istemcisi. Model adı `frontend/src/lib/gemini.ts` içinde de var, birlikte değiştir |
 | `frontend/` | Next.js statik site (`output: export`), sunucu kodu yok |
-| `supabase/migrations/` | `001` yeni kurulum, `002` eski kurulumları günceller |
+| `supabase/migrations/` | `001` yeni kurulum, `002` eski kurulumları günceller, `003` (isteğe bağlı) taramayı bildirim saatinde Supabase'den başlatır |
 
 ```bash
 # Tarayıcı (Python 3.11)
@@ -54,6 +55,7 @@ cd frontend && npm install && npm run build
 
 Korunması gereken kurallar:
 
+- Zamanlanmış başlatmalar `force=false` gönderir, yoksa bildirim saati gelmemiş kullanıcıya da mesaj gider. Bildirim saati kuralı hem `main.py` (`is_due`) hem `003` içindedir, birlikte değiştir.
 - Bir ilan, ancak bildirimi ulaştıktan sonra "gönderildi" sayılır.
 - Taranamayan site sessizce geçilmez, bildirimde belirtilir.
 - LinkedIn'de il adı ülkeyle birlikte aranır (`Izmir, Türkiye`); yalnız il adı yurt dışından ilan getirir. Indeed il yerine plaka kodu yazar (`Nazilli, T09, Türkiye`).
